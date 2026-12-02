@@ -168,3 +168,39 @@ class RequestContextMiddleware:
                 latency_ms=round((time.perf_counter() - start) * 1000, 1),
             )
             request_id_var.reset(token)
+
+
+class UnhandledErrorMiddleware:
+    """Innermost safety net: an unhandled exception becomes the generic 500 envelope.
+
+    It sits inside the CORS and security-header middleware, so the browser can read the
+    response and its request id. `RequestContextMiddleware` remains the outer fallback.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.log = get_logger("mynotes.errors")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            if started:
+                raise
+            # Type only: driver messages can contain SQL or values.
+            self.log.error("unhandled_exception", exc_type=type(exc).__name__)
+            from app.core.exceptions import AppError, error_response
+
+            response = error_response(500, "INTERNAL_ERROR", AppError.default_message)
+            await response(scope, receive, send)

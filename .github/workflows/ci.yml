@@ -71,6 +71,17 @@ jobs:
       - run: node scripts/gen-signing-key.mjs --force
       - run: supabase start
       - run: supabase test db
+      # API integration tests incl. the RLS spike (T031) through the local pooler.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+        working-directory: backend
+      - name: Write backend/.env from the local stack
+        run: node scripts/write-local-env.mjs
+      - run: uv run pytest tests/integration
+        working-directory: backend
 
   e2e:
     name: E2E (Playwright)

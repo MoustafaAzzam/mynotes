@@ -50,7 +50,8 @@ class JWKSClient:
         self._client = http_client
         self._owns_client = http_client is None
         self._keys: dict[str, jwt.PyJWK] = {}
-        self._fetched_at: float | None = None
+        self._fetched_at: float | None = None  # last SUCCESSFUL fetch
+        self._attempted_at: float | None = None  # last attempt, successful or not
         self._lock = asyncio.Lock()
 
     async def aclose(self) -> None:
@@ -64,24 +65,49 @@ class JWKSClient:
     def _fresh(self) -> bool:
         return self._fetched_at is not None and (time.monotonic() - self._fetched_at) < self._ttl
 
+    def _recently_attempted(self) -> bool:
+        return (
+            self._attempted_at is not None
+            and (time.monotonic() - self._attempted_at) < self._min_refetch_interval
+        )
+
     async def get_signing_key(self, kid: str) -> jwt.PyJWK | None:
-        """Return the key for `kid`, or None if it is unknown even after one refetch."""
+        """Return the key for `kid`, or None if it is unknown even after one refetch.
+
+        Raises `JWKSUnavailable` only when no keys are cached at all and fetching fails.
+        """
         if not self._fresh():
-            await self.refresh()
+            try:
+                await self.refresh()
+            except JWKSUnavailable:
+                # Stale-while-error: keys rarely change, so keep verifying with the cached set
+                # during a short auth-server outage (Phase 2 review finding).
+                if not self._keys:
+                    raise
+                log.warning("jwks_serving_stale_keys")
         key = self._keys.get(kid)
         if key is not None:
             return key
-        # Unknown kid: maybe the keys rotated. Refetch once, unless we just did.
-        if self._fetched_at is None or (time.monotonic() - self._fetched_at) >= (
-            self._min_refetch_interval
-        ):
-            await self.refresh(force=True)
+        # Unknown kid: maybe the keys rotated. Refetch at most once per interval.
+        try:
+            await self.refresh(force=True, unknown_kid=kid)
+        except JWKSUnavailable:
+            if not self._keys:
+                raise
         return self._keys.get(kid)
 
-    async def refresh(self, *, force: bool = False) -> None:
+    async def refresh(self, *, force: bool = False, unknown_kid: str | None = None) -> None:
         async with self._lock:
+            # Re-checked INSIDE the lock so concurrent requests collapse into one fetch.
+            if unknown_kid is not None and (
+                unknown_kid in self._keys or self._recently_attempted()
+            ):
+                return
             if not force and self._fresh():
                 return
+            if self._keys and not force and self._recently_attempted():
+                return  # a fetch just failed; don't hammer the auth server
+            self._attempted_at = time.monotonic()
             data = await self._fetch()
             self._keys = self._parse(data)
             self._fetched_at = time.monotonic()

@@ -217,10 +217,15 @@ async def _app_error_handler(_request: Request, exc: Exception) -> JSONResponse:
 async def _http_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, StarletteHTTPException):
         raise exc
-    code, message = _HTTP_STATUS_CODES.get(
-        exc.status_code, ("INTERNAL_ERROR", AppError.default_message)
-    )
-    status = exc.status_code if exc.status_code in _HTTP_STATUS_CODES else 500
+    status = exc.status_code
+    if status in _HTTP_STATUS_CODES:
+        code, message = _HTTP_STATUS_CODES[status]
+    elif 400 <= status < 500:
+        # Other client errors raised by the framework (e.g. 400 for an unparsable body or a
+        # malformed multipart request) stay client errors: 422 VALIDATION_ERROR, never 500.
+        status, code, message = 422, "VALIDATION_ERROR", "The request is invalid."
+    else:
+        status, code, message = 500, "INTERNAL_ERROR", AppError.default_message
     if status in (403, 405):
         # No existence leak, and the contract has no METHOD_NOT_ALLOWED code.
         status = 404

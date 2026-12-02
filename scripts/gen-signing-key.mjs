@@ -12,7 +12,6 @@ if (existsSync(target) && !process.argv.includes("--force")) {
 const out = execFileSync("supabase", ["gen", "signing-key", "--algorithm", "ES256"], {
   encoding: "utf8",
   stdio: ["ignore", "pipe", "ignore"],
-  shell: process.platform === "win32",
 });
 const key = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
 if (key.kty !== "EC" || key.alg !== "ES256" || !key.d) {

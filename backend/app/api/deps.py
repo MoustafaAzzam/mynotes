@@ -46,5 +46,8 @@ async def get_user_tx(
         raise
 
 
-UserTx = Annotated[AsyncConnection, Depends(get_user_tx)]
+# scope="function": the transaction commits (or fails with 503) BEFORE the response is sent.
+# With the default "request" scope, FastAPI 0.165 runs exit code after the response, so a
+# failed COMMIT would still have returned 200 (Phase 2 review finding).
+UserTx = Annotated[AsyncConnection, Depends(get_user_tx, scope="function")]
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]

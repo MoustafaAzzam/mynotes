@@ -257,7 +257,18 @@ export class ApiClient {
     const requestId = response.headers.get("x-request-id");
     const etag = response.headers.get("etag");
     const text = response.status === 204 ? "" : await response.text();
-    const data = (text ? JSON.parse(text) : null) as T;
+    let data: T;
+    try {
+      data = (text ? JSON.parse(text) : null) as T;
+    } catch {
+      // e.g. a proxy error page served with 200: report it as a service failure.
+      throw new ApiError({
+        kind: "service",
+        status: response.status,
+        message: "Unexpected response from the server.",
+        requestId,
+      });
+    }
     return { data, status: response.status, etag, requestId };
   }
 

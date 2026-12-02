@@ -201,6 +201,12 @@ describe("ApiClient", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
+  it("maps a 2xx non-JSON body to an ApiError of kind 'service'", async () => {
+    const { client } = setup([new Response("<html>proxy</html>", { status: 200 })]);
+    const err = await catchError(client.get("/x"));
+    expect(err.kind).toBe("service");
+  });
+
   it("does not send Authorization when signed out", async () => {
     const { client, fetchMock } = setup([json(200, {})], {
       getAccessToken: vi.fn(async () => null),

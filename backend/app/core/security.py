@@ -24,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -36,7 +37,7 @@ from app.core.exceptions import (
     Unauthorized,
     error_response,
 )
-from app.core.logging import get_logger
+from app.core.logging import UnhandledErrorMiddleware, get_logger
 from app.integrations.supabase.jwks import JWKSClient, JWKSUnavailable
 
 log = get_logger("mynotes.security")
@@ -75,6 +76,8 @@ class PendingDeletionCache:
     (US6); until then nobody is pending.
     """
 
+    MAX_ENTRIES = 10_000
+
     def __init__(self, lookup: DeletionLookup = _no_pending_deletions, ttl: float = 60.0) -> None:
         self._lookup = lookup
         self._ttl = ttl
@@ -94,8 +97,10 @@ class PendingDeletionCache:
         if hit is not None and (hit[0] or now - hit[1] < self._ttl):
             return hit[0]
         pending = await self._lookup(user_id)
-        if len(self._cache) > 10_000:
-            self._cache.clear()
+        if len(self._cache) > self.MAX_ENTRIES:
+            # Evict only "not pending" entries: a pending mark must never be forgotten, or a
+            # user who just asked for deletion could get back in (Phase 2 review finding).
+            self._cache = {uid: entry for uid, entry in self._cache.items() if entry[0]}
         self._cache[user_id] = (pending, now)
         return pending
 
@@ -245,36 +250,59 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
-class BodySizeLimitMiddleware:
-    """Rejects non-multipart request bodies above `max_bytes` with 413 PAYLOAD_TOO_LARGE.
+class _BodyTooLarge(StarletteHTTPException):
+    """Raised from `receive` when the streamed body exceeds the cap.
 
-    Multipart uploads are capped by their own routes (attachments, avatar), which stream and
-    count bytes against their specific limits.
+    It must be an HTTPException: FastAPI re-raises HTTPExceptions from body parsing unchanged,
+    but wraps any other exception into a 400 (Phase 2 review finding).
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self) -> None:
+        super().__init__(status_code=413)
+
+
+# Upload routes (multipart) get the larger upload cap plus room for multipart framing; every
+# other route gets the JSON cap, whatever Content-Type the client claims.
+UPLOAD_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {("POST", "/api/v1/attachments"), ("PUT", "/api/v1/profile/avatar")}
+)
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """Caps every request body; over the cap → 413 PAYLOAD_TOO_LARGE.
+
+    The cap is `max_bytes` (JSON) except for the known upload routes, which get
+    `upload_max_bytes` + multipart overhead (the routes enforce their exact file limits).
+    Both a too-large Content-Length and a streamed (e.g. chunked) body are rejected.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int, upload_max_bytes: int) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.upload_max_bytes = upload_max_bytes + MULTIPART_OVERHEAD_BYTES
+
+    def _limit_for(self, scope: Scope) -> int:
+        key = (str(scope.get("method", "")).upper(), str(scope.get("path", "")).rstrip("/"))
+        return self.upload_max_bytes if key in UPLOAD_ROUTES else self.max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = self._limit_for(scope)
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        if headers.get(b"content-type", b"").lower().startswith(b"multipart/form-data"):
-            await self.app(scope, receive, send)
-            return
 
-        too_large = PayloadTooLarge()
         declared = headers.get(b"content-length")
         if declared is not None:
             try:
-                if int(declared) > self.max_bytes:
-                    resp = error_response(413, too_large.code, too_large.message)
-                    await resp(scope, receive, send)
-                    return
+                too_big = int(declared) > limit
             except ValueError:
-                pass
+                too_big = False
+            if too_big:
+                err = PayloadTooLarge()
+                await error_response(413, err.code, err.message)(scope, receive, send)
+                return
 
         received = 0
 
@@ -283,8 +311,8 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
-                    raise PayloadTooLarge()
+                if received > limit:
+                    raise _BodyTooLarge()
             return message
 
         await self.app(scope, limited_receive, send)
@@ -294,7 +322,14 @@ def install_http_security(app: FastAPI, settings: Settings) -> None:
     """Add CORS, security headers, body cap and the rate limiter to the app."""
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.json_body_max_bytes)
+    # Innermost user middleware: turns unhandled exceptions into the 500 envelope INSIDE the
+    # CORS and security-header layers, so browsers can read it (Phase 2 review finding).
+    app.add_middleware(UnhandledErrorMiddleware)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.json_body_max_bytes,
+        upload_max_bytes=max(settings.attach_max_bytes, settings.avatar_max_bytes),
+    )
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,

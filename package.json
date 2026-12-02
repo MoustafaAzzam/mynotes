@@ -14,6 +14,7 @@
     "typecheck": "pnpm -C frontend typecheck && cd backend && uv run mypy app",
     "test": "pnpm -C frontend test && cd backend && uv run pytest tests/unit",
     "test:db": "supabase test db",
-    "supabase:keygen": "node scripts/gen-signing-key.mjs"
+    "supabase:keygen": "node scripts/gen-signing-key.mjs",
+    "supabase:env": "node scripts/write-local-env.mjs"
   }
 }
