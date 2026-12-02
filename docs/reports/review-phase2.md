@@ -80,5 +80,22 @@ edge cases (lock and cancellation interplay), so both were **restructured** inst
 
 Verification: backend `pytest` **100 passed** (85 unit, 15 integration), ruff, mypy clean; frontend 26 passed.
 
-## Re-review 4
-A narrow fresh-context pass over the restructure; result below.
+## Re-review 4 (fresh context, `7223f01..c869eab`): **no blocking or major findings**
+
+Gate passed. The remaining minor and pre-existing findings were cheap and were fixed anyway (commit after `c869eab`):
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| U1 | minor | `aclose()` didn't await the cancelled fetch, and a cancellation could leave `_last_attempt_ok` True | Cancel and await it; `BaseException` marks the attempt as failed; owned client reset to None. Test |
+| U2 | minor | Throttle was measured from the start of a slow failing fetch | `_attempted_at` is set at the END of each attempt |
+| U3 | minor | The shared fetch logged under the starting request's id | Task created with a fresh `contextvars.Context()` |
+| U4 | minor | A full cache of fresh entries was cleared entirely | Oldest half evicted (insertion order). Test |
+| U5 | pre-existing | A deletion-lookup exception (DB timeout) became 500 | Mapped to `ServiceUnavailable` (503). Test |
+| U6 | pre-existing | A kid published just after a fetch started was "confirmed unknown" → 401 for 30 s | `None` (401) only when the confirming fetch started after the request; otherwise 503 (retryable, no sign-out). `perf_counter` timestamps (monotonic is ~15 ms on Windows). Test |
+| U7 | pre-existing | After `aclose()` the closed httpx client was reused | Covered by U1 |
+
+## Outcome
+- 4 review rounds; 0 blocking. All major findings fixed and re-reviewed; the last round had no major findings.
+- Final verification: backend `pytest` **104 passed** (89 unit, 15 integration incl. the RLS spike), ruff and mypy strict clean; frontend lint, typecheck and format clean, `vitest` **26 passed**; `supabase test db` 17/17.
+- Accepted tradeoff (T5): an empty or broken JWKS document keeps the previous keys for up to `max_stale` (1 h).
+- **T041 complete.** Phase 2 checkpoint met; US1 may start.

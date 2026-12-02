@@ -13,6 +13,8 @@ loop; PyJWT still parses the keys (`PyJWKSet`).
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import random
 import time
 from typing import Any
@@ -55,17 +57,22 @@ class JWKSClient:
         self._owns_client = http_client is None
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched_at: float | None = None  # last SUCCESSFUL fetch
-        self._attempted_at: float | None = None  # last attempt, successful or not
+        self._attempted_at: float | None = None  # end of the last attempt, success or not
+        self._started_at: float | None = None  # start of the last (or current) fetch
         self._last_attempt_ok = False
         # The ONE fetch in progress. Callers wait on it through asyncio.shield: a cancelled
         # caller (client disconnect, /ready timeout) never cancels or discards the fetch.
         self._inflight: asyncio.Task[None] | None = None
 
     async def aclose(self) -> None:
-        if self._inflight is not None and not self._inflight.done():
-            self._inflight.cancel()
+        task, self._inflight = self._inflight, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, JWKSUnavailable):
+                await task  # don't close the HTTP client under a running fetch
         if self._client is not None and self._owns_client:
             await self._client.aclose()
+            self._client = None  # a later lifespan creates a fresh client
 
     def _age(self) -> float | None:
         return None if self._fetched_at is None else time.monotonic() - self._fetched_at
@@ -96,13 +103,19 @@ class JWKSClient:
         usable cache, or an unknown `kid` that could not be checked), so callers answer 503
         (an outage) rather than 401 (a bad token).
         """
+        requested_at = time.perf_counter()  # high resolution (monotonic is ~15 ms on Windows)
         if not self._fresh():
             await self.refresh()  # serves usable stale keys if the fetch fails
         key = self._keys.get(kid)
         if key is not None:
             return key
         await self._refetch_for_unknown_kid(kid)
-        return self._keys.get(kid)
+        key = self._keys.get(kid)
+        if key is None and self._started_at is not None and self._started_at < requested_at:
+            # Only a fetch that STARTED after this request can prove the kid unknown: an
+            # older one may predate a key rotation. Retryable 503, not a sign-out 401.
+            raise JWKSUnavailable("kid not confirmed by a fetch newer than the request")
+        return key
 
     def _fetching(self) -> bool:
         return self._inflight is not None and not self._inflight.done()
@@ -111,7 +124,8 @@ class JWKSClient:
         """Start the shared fetch if none is running, then wait for its outcome."""
         task = self._inflight
         if task is None or task.done():
-            task = asyncio.create_task(self._fetch_and_store())
+            # Fresh context: the shared fetch must not log under the starting request's id.
+            task = asyncio.create_task(self._fetch_and_store(), context=contextvars.Context())
             # Mark the exception as retrieved even if every waiter was cancelled.
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
             self._inflight = task
@@ -155,19 +169,20 @@ class JWKSClient:
         kept until `max_stale` (accepted tradeoff: an outage that serves an empty or broken
         key set must not sign everyone out; revocation still takes effect within max_stale).
         """
-        self._attempted_at = time.monotonic()
+        self._started_at = time.perf_counter()
         try:
             data = await self._fetch()
             keys = self._parse(data)
             if not keys:
                 raise JWKSUnavailable("JWKS document has no usable keys")
-        except Exception as exc:
+        except BaseException as exc:  # incl. cancellation at shutdown: never leave "ok" behind
             self._last_attempt_ok = False
-            if isinstance(exc, JWKSUnavailable):
-                raise
+            self._attempted_at = time.monotonic()  # throttle measured from the END of a failure
+            if isinstance(exc, JWKSUnavailable) or not isinstance(exc, Exception):
+                raise  # JWKSUnavailable as is; CancelledError & co. must propagate
             raise JWKSUnavailable("JWKS fetch failed") from exc
         self._keys = keys
-        self._fetched_at = time.monotonic()
+        self._fetched_at = self._attempted_at = time.monotonic()
         self._last_attempt_ok = True
 
     async def _fetch(self) -> dict[str, Any]:

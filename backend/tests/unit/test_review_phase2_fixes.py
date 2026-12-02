@@ -442,3 +442,61 @@ async def test_lookup_answers_expire_after_ttl() -> None:
     await cache.is_pending(user)
     await cache.is_pending(user)
     assert calls == 2  # re-asked: lookup answers are not permanent entries
+
+
+# ---- Re-review 4: shutdown, rotation race, lookup failures, eviction ----------------------
+
+
+async def test_aclose_waits_for_the_fetch_and_allows_a_fresh_client() -> None:
+    mock = MockJWKS(keys=[new_keypair()])
+    jwks = JWKSClient(JWKS_URL, max_attempts=1)  # owns its client
+    gate = asyncio.Event()
+
+    async def hanging_fetch() -> dict[str, Any]:
+        await gate.wait()
+        return {"keys": []}
+
+    jwks._fetch = hanging_fetch  # type: ignore[method-assign]
+    waiter = asyncio.create_task(jwks.refresh())
+    await asyncio.sleep(0)
+    await jwks.aclose()
+    assert jwks._client is None and jwks._inflight is None
+    assert jwks._last_attempt_ok is False  # a cancelled fetch never counts as success
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+    del mock
+
+
+async def test_kid_missing_from_a_fetch_older_than_the_request_is_503() -> None:
+    old_key = new_keypair()
+    mock = MockJWKS(keys=[old_key])
+    jwks = _client_for(mock, min_refetch_interval=30.0)
+    await jwks.refresh()  # fetch started BEFORE the next request
+    rotated = new_keypair(kid="published-later")
+    with pytest.raises(JWKSUnavailable):  # 503 (retry), not 401 (sign-out)
+        await jwks.get_signing_key(rotated.kid)
+    assert mock.fetches == 1  # still throttled
+
+
+async def test_failing_deletion_lookup_is_503() -> None:
+    from app.core.exceptions import ServiceUnavailable
+
+    async def broken(_uid: uuid.UUID) -> bool:
+        raise TimeoutError
+
+    cache = PendingDeletionCache(lookup=broken)
+    with pytest.raises(ServiceUnavailable):
+        await cache.is_pending(uuid.uuid4())
+
+
+async def test_full_cache_evicts_oldest_half_not_everything() -> None:
+    async def nobody(_uid: uuid.UUID) -> bool:
+        return False
+
+    cache = PendingDeletionCache(lookup=nobody)
+    cache.MAX_ENTRIES = 4  # type: ignore[misc]
+    users = [uuid.uuid4() for _ in range(5)]
+    for u in users:
+        await cache.is_pending(u)
+    assert users[0] not in cache._cache and users[1] not in cache._cache
+    assert users[3] in cache._cache and users[4] in cache._cache

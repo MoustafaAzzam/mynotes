@@ -11,6 +11,7 @@ T025 — CORS allowlist, security headers, JSON body cap and rate limiting (rese
 
 from __future__ import annotations
 
+import itertools
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -106,7 +107,12 @@ class PendingDeletionCache:
             if hit is not None and now - hit[1] < self._ttl:
                 return hit[0]
             generation = self._generation
-            pending = await self._lookup(user_id)
+            try:
+                pending = await self._lookup(user_id)
+            except Exception as exc:
+                # e.g. DB timeout: an outage (503 + Retry-After), not an internal error.
+                log.warning("deletion_lookup_failed", exc_type=type(exc).__name__)
+                raise ServiceUnavailable() from exc
             if user_id in self._marked:
                 return True  # marked while the lookup was in flight
             if generation == self._generation:
@@ -115,7 +121,10 @@ class PendingDeletionCache:
         if len(self._cache) >= self.MAX_ENTRIES:
             self._cache = {k: v for k, v in self._cache.items() if now - v[1] < self._ttl}
             if len(self._cache) >= self.MAX_ENTRIES:
-                self._cache.clear()  # all fresh: start over (amortised O(1) per insert)
+                # All fresh: drop the oldest half (dicts keep insertion order), not everything,
+                # so active users don't all miss at once.
+                for stale in list(itertools.islice(self._cache, len(self._cache) // 2)):
+                    del self._cache[stale]
         self._cache[user_id] = (pending, now)
         return pending
 

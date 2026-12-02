@@ -109,7 +109,7 @@ work begins until this phase passes, including the RLS spike gate (T031).**
 - [X] T038 [P] Define design tokens in `frontend/app/globals.css` and `frontend/tailwind.config.ts`: light/dark surfaces, focus ring, and the 8 note colors (`notes.color` tokens in data-model.md) with AA-contrast light/dark variants (research R16)
 - [X] T039 [P] Add security headers/CSP in `frontend/next.config.mjs` (default-src 'self'; connect-src API + Supabase; img-src 'self' blob: data: Supabase storage; frame-ancestors 'none' — research R14)
 - [X] T040 [P] Write unit tests for the API client in `frontend/tests/lib/api-client.test.ts` (token attached; abort; each status maps to the right `ApiError` kind; 401 triggers exactly one refresh)
-- [ ] T041 Phase 2 review: run a fresh-context `/code-review` over the Phase 1–2 diff against the constitution (Art. III, IV, VI), research R2–R4, R14, R18, R19; record findings in `docs/reports/review-phase2.md`; resolve and re-review all blocking/major findings
+- [X] T041 Phase 2 review: run a fresh-context `/code-review` over the Phase 1–2 diff against the constitution (Art. III, IV, VI), research R2–R4, R14, R18, R19; record findings in `docs/reports/review-phase2.md`; resolve and re-review all blocking/major findings
 
 **Checkpoint**: CI green; `/api/v1/ready` 200; pgTAP roles/grants pass; **T031 RLS spike passes** → user stories may start.
 
