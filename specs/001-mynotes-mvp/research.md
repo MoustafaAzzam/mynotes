@@ -343,7 +343,7 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
 
 - **Decision**:
   - Python 3.12 + `uv` (lockfile committed); `ruff` (lint + format), `mypy --strict`.
-  - Node 20 LTS + pnpm 9 workspace; `next@14.2.x` pinned; TS `strict` +
+  - Node 26 LTS + pnpm 12 workspace; `next@14.2.x` pinned; TS `strict` +
     `noUncheckedIndexedAccess`; ESLint (next/core-web-vitals) + Prettier.
   - **CI (GitHub Actions)**: `api` (ruff, mypy, pytest unit), `web` (lint, tsc, vitest, build),
     `db` (`supabase start` → `supabase test db` → API integration tests against the local

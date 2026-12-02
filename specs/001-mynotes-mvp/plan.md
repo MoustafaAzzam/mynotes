@@ -33,7 +33,7 @@ manage or delete their account.
 
 ## Technical Context
 
-**Language/Version**: Python 3.12 (API, jobs); TypeScript 5.x strict on Node 20 LTS (web)
+**Language/Version**: Python 3.12 (API, jobs); TypeScript 5.x strict on Node 26 LTS (web)
 
 **Primary Dependencies**:
 - **API:** FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 (async Core), asyncpg, PyJWT[crypto],

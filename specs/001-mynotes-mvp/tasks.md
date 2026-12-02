@@ -47,7 +47,7 @@ plan.md "Project Structure".
 
 **Purpose**: Monorepo skeleton, tooling and CI so every later task has a place to land.
 
-- [ ] T001 Verify local prerequisites from quickstart.md §1 (Node 20, pnpm 9, uv, Python 3.12 via `uv python install 3.12`, Docker, Supabase CLI) and record versions in `docs/reports/T001.md`; stop and report if any are missing
+- [ ] T001 Verify local prerequisites from quickstart.md §1 (Node 26, pnpm 12, uv, Python 3.12 via `uv python install 3.12`, Docker, Supabase CLI) and record versions in `docs/reports/T001.md`; stop and report if any are missing
 - [ ] T002 Create the monorepo layout from plan.md (`backend/`, `frontend/`, `supabase/`, `docs/reports/`, `.github/workflows/`) with root `package.json` (scripts: `dev`, `lint`, `test`, `typecheck`) and `pnpm-workspace.yaml` (workspace: `frontend`)
 - [ ] T003 [P] Initialize the backend project in `backend/pyproject.toml` with uv (Python 3.12; deps fastapi, uvicorn, pydantic, pydantic-settings, sqlalchemy[asyncio], asyncpg, pyjwt[crypto], httpx, filetype, structlog, slowapi; dev deps pytest, pytest-asyncio, ruff, mypy, pip-audit) and commit `backend/uv.lock`
 - [ ] T004 [P] Configure backend lint/format/type checks in `backend/pyproject.toml` (`ruff` rules incl. bandit `S`, `ruff format`, `mypy --strict` for `app/`)

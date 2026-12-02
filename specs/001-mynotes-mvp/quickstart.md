@@ -12,7 +12,7 @@ This is a run-and-validate guide. Implementation details belong in `tasks.md`.
 |---|---|
 | Docker Desktop | running (needed by the Supabase local stack) |
 | Supabase CLI | ≥ 2.x |
-| Node.js / pnpm | 20 LTS / 9.x |
+| Node.js / pnpm | 26 LTS / 12.x |
 | Python / uv | 3.12 (installed by `uv python install 3.12`) / latest |
 | Git | any recent |
 
