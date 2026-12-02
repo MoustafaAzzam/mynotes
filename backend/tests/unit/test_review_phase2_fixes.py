@@ -284,34 +284,54 @@ async def test_cache_stays_bounded_when_full_of_pending_marks() -> None:
     cache.MAX_ENTRIES = 3  # type: ignore[misc]
     for _ in range(3):
         cache.mark_pending(uuid.uuid4())
+    marked = list(cache._marked)
     for _ in range(10):
         assert await cache.is_pending(uuid.uuid4()) is False
-    assert len(cache._cache) == 3
+    assert len(cache._cache) <= 3
+    assert all([await cache.is_pending(uid) for uid in marked])
 
 
 # ---- Re-review 2: cancelled fetches, empty key sets, lock waits, lookup swaps, clamping ------
 
 
-async def test_cancelled_fetch_does_not_throttle_the_next_one() -> None:
+async def test_cancelled_waiters_do_not_cancel_or_repeat_the_fetch() -> None:
     mock = MockJWKS(keys=[new_keypair()])
     jwks = _client_for(mock, min_refetch_interval=30.0)
-    started = asyncio.Event()
+    gate = asyncio.Event()
     real_fetch = jwks._fetch
 
-    async def hanging_fetch() -> dict[str, Any]:
-        started.set()
-        await asyncio.sleep(60)
+    async def slow_fetch() -> dict[str, Any]:
+        await gate.wait()
         return await real_fetch()
 
-    jwks._fetch = hanging_fetch  # type: ignore[method-assign]
-    task = asyncio.create_task(jwks.refresh())
-    await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    jwks._fetch = real_fetch  # type: ignore[method-assign]
-    await jwks.refresh()  # not throttled: the cancelled attempt left no failure behind
-    assert jwks.is_warm
+    jwks._fetch = slow_fetch  # type: ignore[method-assign]
+    waiters = [asyncio.create_task(jwks.get_signing_key(f"bogus-{i}")) for i in range(20)]
+    await asyncio.sleep(0)
+    for w in waiters:  # e.g. clients disconnecting, or /ready's timeout firing
+        w.cancel()
+    await asyncio.gather(*waiters, return_exceptions=True)
+    assert jwks._inflight is not None and not jwks._inflight.done()  # fetch still running
+    gate.set()
+    await jwks._inflight
+    assert jwks.is_warm  # its result was recorded
+    assert mock.fetches == 1  # and nobody started a second fetch
+
+
+async def test_unexpected_fetch_errors_are_recorded_and_throttled() -> None:
+    mock = MockJWKS(keys=[new_keypair()])
+    jwks = _client_for(mock, min_refetch_interval=30.0)
+    calls = 0
+
+    async def broken_fetch() -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("unexpected")
+
+    jwks._fetch = broken_fetch  # type: ignore[method-assign]
+    for _ in range(5):
+        with pytest.raises(JWKSUnavailable):  # 503, never a raw 500
+            await jwks.get_signing_key("any")
+    assert calls == 1
 
 
 @pytest.mark.parametrize(
@@ -320,6 +340,7 @@ async def test_cancelled_fetch_does_not_throttle_the_next_one() -> None:
         {"keys": []},
         {"keys": [{"kid": "x", "kty": "EC", "alg": "HS256"}]},
         {"keys": [{"kid": "x", "kty": ["EC"], "alg": ["ES256"]}]},
+        {"keys": [{"kid": "x", "kty": "EC", "alg": "ES256", "crv": "P-256", "x": 123, "y": 1}]},
     ],
 )
 async def test_document_without_usable_keys_keeps_old_keys(document: dict[str, Any]) -> None:
@@ -342,9 +363,19 @@ async def test_stale_keys_are_served_while_another_request_refreshes() -> None:
     mock = MockJWKS(keys=[key])
     jwks = _client_for(mock, ttl=0.0, max_stale=60.0, min_refetch_interval=0.0)
     await jwks.refresh()
-    async with jwks._lock:  # simulate a slow fetch in progress
-        found = await asyncio.wait_for(jwks.get_signing_key(key.kid), timeout=1.0)
+    gate = asyncio.Event()
+
+    async def slow_fetch() -> dict[str, Any]:
+        await gate.wait()
+        return {"keys": []}
+
+    jwks._fetch = slow_fetch  # type: ignore[method-assign]
+    jwks._inflight = asyncio.create_task(jwks._fetch_and_store())  # a slow fetch in progress
+    found = await asyncio.wait_for(jwks.get_signing_key(key.kid), timeout=1.0)
     assert found is not None
+    gate.set()
+    with pytest.raises(JWKSUnavailable):
+        await jwks._inflight
 
 
 def test_max_stale_is_never_below_ttl() -> None:
@@ -380,4 +411,34 @@ async def test_pending_lookup_results_respect_the_bound() -> None:
     cache.MAX_ENTRIES = 3  # type: ignore[misc]
     for _ in range(10):
         assert await cache.is_pending(uuid.uuid4()) is True
-    assert len(cache._cache) == 3
+    assert len(cache._cache) <= 3
+
+
+# ---- Re-review 3: marks survive set_lookup; lookup answers expire -------------------------
+
+
+async def test_set_lookup_keeps_explicit_marks() -> None:
+    cache = PendingDeletionCache()
+    user = uuid.uuid4()
+    cache.mark_pending(user)
+
+    async def not_yet_visible(_uid: uuid.UUID) -> bool:
+        return False
+
+    cache.set_lookup(not_yet_visible)
+    assert await cache.is_pending(user) is True
+
+
+async def test_lookup_answers_expire_after_ttl() -> None:
+    calls = 0
+
+    async def lookup(_uid: uuid.UUID) -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    cache = PendingDeletionCache(lookup=lookup, ttl=0.0)
+    user = uuid.uuid4()
+    await cache.is_pending(user)
+    await cache.is_pending(user)
+    assert calls == 2  # re-asked: lookup answers are not permanent entries

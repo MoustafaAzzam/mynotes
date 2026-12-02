@@ -57,9 +57,13 @@ class JWKSClient:
         self._fetched_at: float | None = None  # last SUCCESSFUL fetch
         self._attempted_at: float | None = None  # last attempt, successful or not
         self._last_attempt_ok = False
-        self._lock = asyncio.Lock()
+        # The ONE fetch in progress. Callers wait on it through asyncio.shield: a cancelled
+        # caller (client disconnect, /ready timeout) never cancels or discards the fetch.
+        self._inflight: asyncio.Task[None] | None = None
 
     async def aclose(self) -> None:
+        if self._inflight is not None and not self._inflight.done():
+            self._inflight.cancel()
         if self._client is not None and self._owns_client:
             await self._client.aclose()
 
@@ -100,55 +104,70 @@ class JWKSClient:
         await self._refetch_for_unknown_kid(kid)
         return self._keys.get(kid)
 
+    def _fetching(self) -> bool:
+        return self._inflight is not None and not self._inflight.done()
+
+    async def _join_fetch(self) -> None:
+        """Start the shared fetch if none is running, then wait for its outcome."""
+        task = self._inflight
+        if task is None or task.done():
+            task = asyncio.create_task(self._fetch_and_store())
+            # Mark the exception as retrieved even if every waiter was cancelled.
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            self._inflight = task
+        await asyncio.shield(task)
+
     async def refresh(self) -> None:
         """Make sure the cache is fresh; on failure keep usable stale keys or raise."""
-        if self._lock.locked() and self._usable():
-            return  # another request is already refreshing: serve the stale keys meanwhile
-        async with self._lock:
-            if self._fresh():
+        if self._fresh():
+            return
+        if self._fetching():
+            if self._usable():
+                return  # serve stale keys while another request refreshes
+        elif self._recently_attempted() and not self._last_attempt_ok:
+            # A fetch just failed: don't hammer the auth server (also on a cold start).
+            if self._usable():
                 return
-            if self._recently_attempted() and not self._last_attempt_ok:
-                # A fetch just failed: don't hammer the auth server (also on a cold start).
-                if self._usable():
-                    return
-                raise JWKSUnavailable("JWKS fetch recently failed")
-            try:
-                await self._fetch_and_store()
-            except JWKSUnavailable:
-                if self._usable():
-                    log.warning("jwks_serving_stale_keys")
-                    return
-                raise
+            raise JWKSUnavailable("JWKS fetch recently failed")
+        try:
+            await self._join_fetch()
+        except JWKSUnavailable:
+            if self._usable():
+                log.warning("jwks_serving_stale_keys")
+                return
+            raise
 
     async def _refetch_for_unknown_kid(self, kid: str) -> None:
-        async with self._lock:
-            # Re-checked INSIDE the lock so concurrent requests collapse into one fetch.
+        if not self._fetching():
             if kid in self._keys:
                 return
             if self._recently_attempted():
                 if self._last_attempt_ok:
                     return  # confirmed recently: the kid really is unknown
                 raise JWKSUnavailable("cannot confirm unknown kid: JWKS fetch recently failed")
-            await self._fetch_and_store()
+        # Concurrent requests all join the same single fetch.
+        await self._join_fetch()
 
     async def _fetch_and_store(self) -> None:
-        """Caller holds the lock.
+        """Runs as the shared background task; every outcome is recorded.
 
-        Only a real outcome is recorded: a cancelled fetch (client disconnect, `/ready`
-        timeout) leaves the throttle state untouched, so the next request simply refetches.
-        A document without any usable key counts as a failed fetch and keeps the old keys.
+        A document without any usable key counts as a failed fetch and the previous keys are
+        kept until `max_stale` (accepted tradeoff: an outage that serves an empty or broken
+        key set must not sign everyone out; revocation still takes effect within max_stale).
         """
+        self._attempted_at = time.monotonic()
         try:
             data = await self._fetch()
             keys = self._parse(data)
             if not keys:
                 raise JWKSUnavailable("JWKS document has no usable keys")
-        except JWKSUnavailable:
-            self._attempted_at = time.monotonic()
+        except Exception as exc:
             self._last_attempt_ok = False
-            raise
+            if isinstance(exc, JWKSUnavailable):
+                raise
+            raise JWKSUnavailable("JWKS fetch failed") from exc
         self._keys = keys
-        self._fetched_at = self._attempted_at = time.monotonic()
+        self._fetched_at = time.monotonic()
         self._last_attempt_ok = True
 
     async def _fetch(self) -> dict[str, Any]:
@@ -186,6 +205,6 @@ class JWKSClient:
                 continue
             try:
                 keys[kid] = jwt.PyJWK(jwk)
-            except jwt.PyJWTError:
+            except (jwt.PyJWTError, TypeError, ValueError, KeyError):
                 log.warning("jwks_key_skipped", kid=kid)
         return keys

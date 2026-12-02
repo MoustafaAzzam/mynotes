@@ -55,5 +55,30 @@ Verification: backend `pytest` **88 passed** (73 unit, 15 integration), ruff, my
 
 Verification: backend `pytest` **96 passed**, ruff, mypy clean.
 
-## Re-review 3
-A narrow fresh-context pass over the round-2 fixes; result below.
+## Re-review 3 (fresh context, `013f2f2..7223f01`)
+
+Three rounds of point fixes to the JWKS client and the deletion cache kept producing new
+edge cases (lock and cancellation interplay), so both were **restructured** instead of patched again:
+
+- **JWKS**: at most ONE fetch runs, as a background task. Callers wait through
+  `asyncio.shield`, so cancelling a caller (client disconnect, `/ready` timeout) neither
+  cancels nor discards the fetch. Every outcome, including unexpected exceptions, is recorded and
+  throttled. The lock is gone.
+- **Deletion cache**: explicit `mark_pending` marks live in their own set (never evicted, kept
+  across `set_lookup`). Lookup answers (True or False) expire after the TTL in a bounded dict.
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| T1 | major | Non-`JWKSUnavailable` errors (e.g. `TypeError` from `PyJWK`) were neither recorded nor throttled → 500 on every request | `_fetch_and_store` records any `Exception` and re-raises it as `JWKSUnavailable` (→ 503). `_parse` also skips keys that raise `TypeError`/`ValueError`/`KeyError`. Tests |
+| T2 | major | Cancelled callers bypassed the refetch throttle | Shared, shielded fetch task: cancelled waiters don't cancel or repeat it. Test: 20 cancelled waiters → 1 fetch, and its result is recorded |
+| T3 | major | Permanent True lookup entries could fill the cache and disable it | Lookup answers expire after the TTL; only explicit marks are permanent (separate set). Tests |
+| T4 | pre-existing | `/ready`'s timeout cancelled the fetch, so readiness could stay red forever | Fixed by T2: the fetch keeps running past the probe timeout, and the next probe sees the result |
+| T5 | minor | A well-formed empty key set keeps revoked keys up to `max_stale` | **Accepted tradeoff**, documented in `_fetch_and_store`: an outage that serves an empty or broken set must not sign everyone out, and revocation still takes effect within `max_stale` (1 h) |
+| T6 | pre-existing | `set_lookup` dropped explicit marks | Marks live in their own set, which `set_lookup` does not clear. Test |
+| T7 | minor | A missing CLI was reported as "stack not running", and an invalid API_URL gave a stack trace | `supabase --version` check with its own message; URL parse wrapped in `fail()`. Checked by hand (missing CLI → clear message, exit 1) |
+| T8 | minor | Paths were duplicated between the early-exit check and `write()` | `write()` takes `targets.backend` / `targets.frontend` |
+
+Verification: backend `pytest` **100 passed** (85 unit, 15 integration), ruff, mypy clean; frontend 26 passed.
+
+## Re-review 4
+A narrow fresh-context pass over the restructure; result below.

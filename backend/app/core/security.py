@@ -81,42 +81,41 @@ class PendingDeletionCache:
     def __init__(self, lookup: DeletionLookup = _no_pending_deletions, ttl: float = 60.0) -> None:
         self._lookup = lookup
         self._ttl = ttl
+        # Explicit marks from deletion requests: never expire, never evicted (forgetting one
+        # would let the user back in). Bounded by the deletion rate limit (3/hour/user).
+        self._marked: set[uuid.UUID] = set()
+        # Lookup results (True or False): expire after `ttl`, at most MAX_ENTRIES.
         self._cache: dict[uuid.UUID, tuple[bool, float]] = {}
         self._generation = 0  # bumped by set_lookup; results of older lookups are discarded
 
     def set_lookup(self, lookup: DeletionLookup) -> None:
         self._lookup = lookup
         self._generation += 1
-        self._cache.clear()
+        self._cache.clear()  # explicit marks are kept
 
     def mark_pending(self, user_id: uuid.UUID) -> None:
-        """Called right after a deletion request so the user is locked out immediately.
-
-        Always recorded, even past MAX_ENTRIES: forgetting a mark would let the user back in.
-        These marks are bounded in practice by the account-deletion rate limit (3/hour/user).
-        """
-        self._cache[user_id] = (True, time.monotonic())
+        """Called right after a deletion request so the user is locked out immediately."""
+        self._marked.add(user_id)
 
     async def is_pending(self, user_id: uuid.UUID) -> bool:
-        hit = self._cache.get(user_id)
-        now = time.monotonic()
-        if hit is not None and (hit[0] or now - hit[1] < self._ttl):
-            return hit[0]
-        generation = self._generation
-        pending = await self._lookup(user_id)
-        if generation != self._generation:
+        while True:
+            if user_id in self._marked:
+                return True
+            now = time.monotonic()
+            hit = self._cache.get(user_id)
+            if hit is not None and now - hit[1] < self._ttl:
+                return hit[0]
+            generation = self._generation
+            pending = await self._lookup(user_id)
+            if user_id in self._marked:
+                return True  # marked while the lookup was in flight
+            if generation == self._generation:
+                break
             # The lookup was replaced while this one ran: ask the new lookup instead.
-            return await self.is_pending(user_id)
-        # A mark_pending() may have landed while the lookup was in flight: a pending mark must
-        # never be overwritten by an older "not pending" answer (Phase 2 re-review).
-        current = self._cache.get(user_id)
-        if current is not None and current[0]:
-            return True
         if len(self._cache) >= self.MAX_ENTRIES:
-            # Evict only "not pending" entries; pending marks are never forgotten.
-            self._cache = {uid: entry for uid, entry in self._cache.items() if entry[0]}
+            self._cache = {k: v for k, v in self._cache.items() if now - v[1] < self._ttl}
             if len(self._cache) >= self.MAX_ENTRIES:
-                return pending  # still full: answer without caching (bounded memory)
+                self._cache.clear()  # all fresh: start over (amortised O(1) per insert)
         self._cache[user_id] = (pending, now)
         return pending
 
