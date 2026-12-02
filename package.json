@@ -1,0 +1,19 @@
+{
+  "name": "mynotes",
+  "private": true,
+  "description": "MyNotes monorepo: Next.js frontend, FastAPI backend, Supabase infrastructure",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=26",
+    "pnpm": ">=12"
+  },
+  "scripts": {
+    "dev": "pnpm -C frontend dev",
+    "dev:api": "cd backend && uv run uvicorn app.main:app --reload --port 8000",
+    "lint": "pnpm -C frontend lint && cd backend && uv run ruff check . && uv run ruff format --check .",
+    "typecheck": "pnpm -C frontend typecheck && cd backend && uv run mypy app",
+    "test": "pnpm -C frontend test && cd backend && uv run pytest tests/unit",
+    "test:db": "supabase test db",
+    "supabase:keygen": "node scripts/gen-signing-key.mjs"
+  }
+}
