@@ -1,0 +1,669 @@
+openapi: 3.1.0
+info:
+  title: MyNotes API
+  version: 1.0.0
+  description: |
+    Private personal notes API (MVP). All endpoints except `/api/v1/health` require a
+    Supabase access token (`Authorization: Bearer <jwt>`). The user is derived only from the
+    verified token's `sub` claim.
+    Resources owned by another user are reported as `404 NOT_FOUND`; no existence is leaked.
+    Errors use the standard envelope `{"error": {code, message, details, request_id}}`
+    (backend-spec §4). The FastAPI-generated OpenAPI must match this document (contract test).
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://api.example.com
+    description: Production (Render, Frankfurt) — real host set at deploy time
+  - url: http://localhost:8000
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: health
+  - name: profile
+  - name: notes
+  - name: tags
+  - name: attachments
+  - name: account
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Liveness — process is up (no dependency checks, no secrets)
+      security: []
+      responses:
+        "200":
+          description: Alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+
+  /api/v1/ready:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Readiness — database and JWKS reachable within timeouts (reveals no secrets)
+      security: []
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: { type: string, enum: [ready] }
+                  checks:
+                    type: object
+                    additionalProperties: { type: string, enum: [ok, fail] }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /api/v1/profile:
+    get:
+      tags: [profile]
+      operationId: getProfile
+      summary: Current user's profile (FR-PROFILE-01, FR-PROFILE-04)
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [profile]
+      operationId: updateProfile
+      summary: Update display name (FR-PROFILE-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProfileUpdate" }
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [profile, account]
+      operationId: requestAccountDeletion
+      summary: Request permanent account deletion (FR-PROFILE-06); idempotent
+      description: |
+        Starts the retryable deletion workflow (research R11). From this moment the user's
+        tokens are rejected with `401 ACCOUNT_DELETED`; data, files and the auth identity are
+        removed asynchronously (≤ 24 h).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              additionalProperties: false
+              properties:
+                confirm: { type: string, const: DELETE }
+      responses:
+        "202":
+          description: Deletion scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, requested_at]
+                properties:
+                  status: { type: string, enum: [requested] }
+                  requested_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/profile/avatar:
+    put:
+      tags: [profile]
+      operationId: putAvatar
+      summary: Upload or replace avatar (FR-PROFILE-03); old object queued for cleanup
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [profile]
+      operationId: deleteAvatar
+      summary: Remove avatar (FR-PROFILE-03)
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/v1/notes:
+    get:
+      tags: [notes]
+      operationId: listNotes
+      summary: List/search/filter/sort own notes, pinned first (FR-SEARCH-01, FR-SORT-*, FR-PIN-01, FR-TAG-03, FR-LIST-01)
+      parameters:
+        - name: q
+          in: query
+          description: Substring of title or body text, any script (Arabic, English, mixed); case-insensitive for Latin, plain matching for Arabic (no diacritic normalization); special characters literal.
+          schema: { type: string, maxLength: 200 }
+        - name: tag_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [updated_at, created_at, title], default: updated_at }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page's `next_cursor`.
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: Page of note summaries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotePage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [notes]
+      operationId: createNote
+      summary: Create a note on first explicit Save (FR-NOTE-01, FR-NOTE-03, FR-ATTACH-05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NoteCreate" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/notes/{note_id}:
+    parameters:
+      - $ref: "#/components/parameters/NoteId"
+    get:
+      tags: [notes]
+      operationId: getNote
+      summary: Get an owned note (FR-NOTE-02, FR-NOTE-11)
+      responses:
+        "200":
+          description: Note
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [notes]
+      operationId: saveNote
+      summary: Save the whole note draft with optimistic concurrency (FR-NOTE-03, -09, -10, -12, -14, FR-TAG-02)
+      description: |
+        The only way to change an existing note: title, content, pin state, color, tag set and
+        attachment set are all saved together on explicit Save (no autosave, no separate
+        attribute endpoints — owner decision 2026-12-02). Requires `If-Match: "<version>"`. On
+        success `version` increments and `updated_at` changes. A stale version returns
+        `409 NOTE_VERSION_CONFLICT` with `details.current_version`. Missing `If-Match` returns
+        `428 PRECONDITION_REQUIRED`. `tag_ids` and `attachment_ids` are complete desired sets.
+        Every `attachmentId` referenced by an image/file node in `content` must be in
+        `attachment_ids` (else `422 VALIDATION_ERROR`).
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string, example: '"3"' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NoteSave" }
+      responses:
+        "200":
+          description: Saved
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [notes]
+      operationId: deleteNote
+      summary: Permanently delete (FR-NOTE-07); tag links and attachment rows removed, objects queued for cleanup
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/tags:
+    get:
+      tags: [tags]
+      operationId: listTags
+      summary: List own tags with note counts, alphabetical
+      responses:
+        "200":
+          description: Tags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 500
+                    items: { $ref: "#/components/schemas/Tag" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [tags]
+      operationId: createTag
+      summary: Create a tag (FR-TAG-01)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TagWrite" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tag" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /api/v1/tags/{tag_id}:
+    parameters:
+      - name: tag_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [tags]
+      operationId: renameTag
+      summary: Rename a tag (FR-TAG-01)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TagWrite" }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tag" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [tags]
+      operationId: deleteTag
+      summary: Delete a tag; removes assignments, keeps notes (FR-TAG-04)
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/attachments:
+    post:
+      tags: [attachments]
+      operationId: uploadAttachment
+      summary: Upload a file as a staged attachment (FR-ATTACH-01, -02, -04, -05)
+      description: |
+        Content is sniffed server-side; sniffed type, declared type and extension must agree
+        with the allow-list. The returned id becomes attached by including it in `attachment_ids`
+        on the next note save; otherwise it expires after 24 h and is cleaned up.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Pending attachment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Attachment" }
+        "401": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/attachments/{attachment_id}:
+    parameters:
+      - $ref: "#/components/parameters/AttachmentId"
+    delete:
+      tags: [attachments]
+      operationId: discardPendingAttachment
+      summary: Discard a staged (not yet saved) attachment. Attached attachments are removed by saving the note without them (409 ATTACHMENT_NOT_PENDING otherwise).
+      responses:
+        "204": { description: Discarded }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/attachments/{attachment_id}/download:
+    parameters:
+      - $ref: "#/components/parameters/AttachmentId"
+    get:
+      tags: [attachments]
+      operationId: getAttachmentDownloadUrl
+      summary: Short-lived (60 s) signed URL after ownership check (FR-ATTACH-03)
+      parameters:
+        - name: disposition
+          in: query
+          schema: { type: string, enum: [inline, attachment], default: attachment }
+      responses:
+        "200":
+          description: Signed URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Supabase Auth access token (asymmetric signing keys, verified via JWKS)
+
+  parameters:
+    NoteId:
+      name: note_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AttachmentId:
+      name: attachment_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  headers:
+    ETag:
+      description: Quoted note version, e.g. `"4"`; send back as If-Match
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: Error envelope (backend-spec §4). Never contains stack traces, SQL, secrets or other users' data.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required: [code, message, details, request_id]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code
+              enum:
+                - VALIDATION_ERROR
+                - UNAUTHORIZED
+                - ACCOUNT_DELETED
+                - NOT_FOUND
+                - NOTE_VERSION_CONFLICT
+                - DUPLICATE_TAG
+                - ATTACHMENT_LIMIT
+                - ATTACHMENT_NOT_PENDING
+                - PRECONDITION_REQUIRED
+                - PAYLOAD_TOO_LARGE
+                - UNSUPPORTED_MEDIA_TYPE
+                - RATE_LIMITED
+                - SERVICE_UNAVAILABLE
+                - INTERNAL_ERROR
+            message:
+              type: string
+              description: Human-readable, safe to display
+              example: The note has changed since it was loaded.
+            details:
+              type: object
+              description: |
+                Code-specific data. NOTE_VERSION_CONFLICT → `{current_version, current_updated_at}`;
+                VALIDATION_ERROR → `{fields: [{field, message}]}`; RATE_LIMITED → `{retry_after_seconds}`;
+                otherwise `{}`.
+              properties:
+                current_version: { type: integer }
+                current_updated_at: { type: string, format: date-time }
+                retry_after_seconds: { type: integer }
+                fields:
+                  type: array
+                  items:
+                    type: object
+                    required: [field, message]
+                    properties:
+                      field: { type: string, example: title }
+                      message: { type: string }
+            request_id:
+              type: string
+              description: Correlation id (also in the X-Request-ID response header)
+
+    Profile:
+      type: object
+      required: [id, email, display_name, avatar_url, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email, description: From verified token; read-only }
+        display_name: { type: [string, "null"], maxLength: 80 }
+        avatar_url:
+          type: [string, "null"]
+          format: uri
+          description: Short-lived signed URL (60 s) or null
+        created_at: { type: string, format: date-time }
+
+    ProfileUpdate:
+      type: object
+      required: [display_name]
+      additionalProperties: false
+      properties:
+        display_name: { type: [string, "null"], minLength: 1, maxLength: 80 }
+
+    NoteColor:
+      type: [string, "null"]
+      enum: [red, orange, yellow, green, teal, blue, purple, pink, null]
+
+    RichTextDoc:
+      type: object
+      description: |
+        Tiptap/ProseMirror JSON document. Root `type: doc`. Allowed nodes: doc, paragraph,
+        heading(level 1-3), text, bulletList, orderedList(start), listItem, blockquote,
+        codeBlock, hardBreak, horizontalRule, image(attachmentId uuid, alt ≤ 200 chars),
+        fileAttachment(attachmentId uuid). Image/file nodes carry **only** an attachment id —
+        never a URL or src; the client resolves it via `/attachments/{id}/download`. Allowed
+        marks: bold, italic, underline, strike, code, link(href http/https/mailto only). Any
+        other node, mark or attribute is rejected. Max 1 MB, max depth 20.
+      required: [type]
+      properties:
+        type: { type: string, const: doc }
+        content:
+          type: array
+          items: { type: object }
+
+    TagRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    NoteSummary:
+      type: object
+      required: [id, title, snippet, is_pinned, color, tags, attachment_count, version, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        snippet: { type: string, maxLength: 200, description: First 200 chars of derived plain text }
+        is_pinned: { type: boolean }
+        color: { $ref: "#/components/schemas/NoteColor" }
+        tags:
+          type: array
+          items: { $ref: "#/components/schemas/TagRef" }
+        attachment_count: { type: integer }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Note:
+      allOf:
+        - $ref: "#/components/schemas/NoteSummary"
+        - type: object
+          required: [content, attachments]
+          properties:
+            content: { $ref: "#/components/schemas/RichTextDoc" }
+            attachments:
+              type: array
+              items: { $ref: "#/components/schemas/Attachment" }
+
+    NotePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/NoteSummary" }
+        next_cursor: { type: [string, "null"] }
+
+    NoteCreate:
+      type: object
+      required: [title, content]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        content: { $ref: "#/components/schemas/RichTextDoc" }
+        is_pinned: { type: boolean, default: false }
+        color: { $ref: "#/components/schemas/NoteColor" }
+        tag_ids:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        attachment_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    NoteSave:
+      type: object
+      required: [title, content, is_pinned, color, tag_ids, attachment_ids]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        content: { $ref: "#/components/schemas/RichTextDoc" }
+        is_pinned: { type: boolean }
+        color: { $ref: "#/components/schemas/NoteColor" }
+        tag_ids:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          description: Complete desired tag set; all tags must be owned (else 404 NOT_FOUND)
+          items: { type: string, format: uuid }
+        attachment_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: Complete desired attachment set; omitted attached ones are deleted
+          items: { type: string, format: uuid }
+
+    Tag:
+      type: object
+      required: [id, name, note_count, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 50 }
+        note_count: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    TagWrite:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+
+    Attachment:
+      type: object
+      required: [id, original_filename, content_type, size_bytes, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        original_filename: { type: string, description: Sanitized display name (any Unicode) }
+        content_type: { type: string, description: Server-sniffed type }
+        size_bytes: { type: integer }
+        status: { type: string, enum: [staged, attached] }
+        is_image: { type: boolean }
+        created_at: { type: string, format: date-time }
