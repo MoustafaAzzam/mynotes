@@ -100,15 +100,15 @@ work begins until this phase passes, including the RLS spike gate (T031).**
 
 ### Frontend foundation
 
-- [ ] T032 [P] Implement validated public config in `frontend/lib/config.ts` (zod-parse `NEXT_PUBLIC_*`; build fails on missing values)
-- [ ] T033 [P] Implement Supabase auth clients in `frontend/lib/supabase/client.ts`, `frontend/lib/supabase/server.ts`, `frontend/lib/supabase/middleware.ts` with `@supabase/ssr` (cookie sessions, PKCE; auth only — never `.from()` table access, per Art. III.3)
-- [ ] T034 Implement `frontend/middleware.ts`: session refresh on every request; `/app/**` requires a session → redirect `/login?next=…`; `/login` and `/signup` redirect signed-in users to `/app` (research R13, R21)
-- [ ] T035 [P] Generate API types from the backend OpenAPI into `frontend/lib/api/schema.d.ts` with `openapi-typescript` (script `pnpm gen:api`) — research R17
-- [ ] T036 Implement the typed API client in `frontend/lib/api/client.ts`: base URL from `lib/config.ts`, Bearer token from the Supabase session, `AbortController` support, envelope parsing into a typed `ApiError`, mapping 401 (refresh once then `sessionExpired`), 403/404, 409, 413/415/422, 429 (`retry_after_seconds`), 5xx/network (research R21) — depends on T033, T035
-- [ ] T037 [P] Set up providers in `frontend/app/providers.tsx` (TanStack Query client, next-themes `attribute="class"` `defaultTheme="system"`, toaster, session/workspace context in `frontend/lib/session-context.tsx`) and the root `frontend/app/layout.tsx` (system font stack, `lang="en"`, `dir="auto"` support)
-- [ ] T038 [P] Define design tokens in `frontend/app/globals.css` and `frontend/tailwind.config.ts`: light/dark surfaces, focus ring, and the 8 note colors (`notes.color` tokens in data-model.md) with AA-contrast light/dark variants (research R16)
-- [ ] T039 [P] Add security headers/CSP in `frontend/next.config.mjs` (default-src 'self'; connect-src API + Supabase; img-src 'self' blob: data: Supabase storage; frame-ancestors 'none' — research R14)
-- [ ] T040 [P] Write unit tests for the API client in `frontend/tests/lib/api-client.test.ts` (token attached; abort; each status maps to the right `ApiError` kind; 401 triggers exactly one refresh)
+- [X] T032 [P] Implement validated public config in `frontend/lib/config.ts` (zod-parse `NEXT_PUBLIC_*`; build fails on missing values)
+- [X] T033 [P] Implement Supabase auth clients in `frontend/lib/supabase/client.ts`, `frontend/lib/supabase/server.ts`, `frontend/lib/supabase/middleware.ts` with `@supabase/ssr` (cookie sessions, PKCE; auth only — never `.from()` table access, per Art. III.3)
+- [X] T034 Implement `frontend/middleware.ts`: session refresh on every request; `/app/**` requires a session → redirect `/login?next=…`; `/login` and `/signup` redirect signed-in users to `/app` (research R13, R21)
+- [X] T035 [P] Generate API types from the backend OpenAPI into `frontend/lib/api/schema.d.ts` with `openapi-typescript` (script `pnpm gen:api`) — research R17
+- [X] T036 Implement the typed API client in `frontend/lib/api/client.ts`: base URL from `lib/config.ts`, Bearer token from the Supabase session, `AbortController` support, envelope parsing into a typed `ApiError`, mapping 401 (refresh once then `sessionExpired`), 403/404, 409, 413/415/422, 429 (`retry_after_seconds`), 5xx/network (research R21) — depends on T033, T035
+- [X] T037 [P] Set up providers in `frontend/app/providers.tsx` (TanStack Query client, next-themes `attribute="class"` `defaultTheme="system"`, toaster, session/workspace context in `frontend/lib/session-context.tsx`) and the root `frontend/app/layout.tsx` (system font stack, `lang="en"`, `dir="auto"` support)
+- [X] T038 [P] Define design tokens in `frontend/app/globals.css` and `frontend/tailwind.config.ts`: light/dark surfaces, focus ring, and the 8 note colors (`notes.color` tokens in data-model.md) with AA-contrast light/dark variants (research R16)
+- [X] T039 [P] Add security headers/CSP in `frontend/next.config.mjs` (default-src 'self'; connect-src API + Supabase; img-src 'self' blob: data: Supabase storage; frame-ancestors 'none' — research R14)
+- [X] T040 [P] Write unit tests for the API client in `frontend/tests/lib/api-client.test.ts` (token attached; abort; each status maps to the right `ApiError` kind; 401 triggers exactly one refresh)
 - [ ] T041 Phase 2 review: run a fresh-context `/code-review` over the Phase 1–2 diff against the constitution (Art. III, IV, VI), research R2–R4, R14, R18, R19; record findings in `docs/reports/review-phase2.md`; resolve and re-review all blocking/major findings
 
 **Checkpoint**: CI green; `/api/v1/ready` 200; pgTAP roles/grants pass; **T031 RLS spike passes** → user stories may start.

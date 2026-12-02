@@ -12,7 +12,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "gen:api": "cd ../backend && uv run python scripts/export_openapi.py ../frontend/lib/api/openapi.json && cd ../frontend && openapi-typescript lib/api/openapi.json -o lib/api/schema.d.ts"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.2.1",
@@ -21,6 +22,9 @@
     "@radix-ui/react-label": "^2.1.17",
     "@radix-ui/react-popover": "^1.3.1",
     "@radix-ui/react-slot": "^1.5.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "@tanstack/react-query": "^5.108.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.85.0",
@@ -28,9 +32,11 @@
     "next-themes": "^0.4.6",
     "react": "^18",
     "react-dom": "^18",
+    "server-only": "^0.0.1",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.2",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -47,6 +53,7 @@
     "eslint-config-next": "14.2.35",
     "eslint-config-prettier": "^10.1.9",
     "jsdom": "^31.0.1",
+    "openapi-typescript": "^7.13.0",
     "postcss": "^8",
     "prettier": "^3.10.1",
     "prettier-plugin-tailwindcss": "^0.8.1",

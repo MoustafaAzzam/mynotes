@@ -6,3 +6,4 @@ playwright-report/
 test-results/
 pnpm-lock.yaml
 lib/api/schema.d.ts
+lib/api/openapi.json
