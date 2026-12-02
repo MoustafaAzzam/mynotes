@@ -179,14 +179,17 @@ async def test_failed_refetch_is_rate_limited_too() -> None:
     jwks._attempted_at -= 31  # type: ignore[operator]
     mock.fail = True
     for i in range(5):
-        assert await jwks.get_signing_key(f"bogus-{i}") is None
+        # The kid can't be confirmed while the auth server is down: an outage (→ 503),
+        # never a silent "unknown key" (→ 401, which would sign the user out).
+        with pytest.raises(JWKSUnavailable):
+            await jwks.get_signing_key(f"bogus-{i}")
     assert mock.fetches == 2
 
 
 async def test_stale_keys_are_served_when_refresh_fails() -> None:
     key = new_keypair()
     mock = MockJWKS(keys=[key])
-    jwks = _client_for(mock, ttl=0.0, min_refetch_interval=0.0)
+    jwks = _client_for(mock, ttl=0.0, max_stale=60.0, min_refetch_interval=0.0)
     await jwks.refresh()
     mock.fail = True
     found = await jwks.get_signing_key(key.kid)  # cache is stale (ttl 0) and fetch fails
@@ -214,3 +217,73 @@ async def test_pending_mark_survives_cache_eviction() -> None:
     for _ in range(20):
         await cache.is_pending(uuid.uuid4())
     assert await cache.is_pending(doomed) is True
+
+
+# ---- Re-review: outage vs. unknown kid, cold-start throttling, max staleness, race ----------
+
+
+async def test_unknown_kid_during_outage_is_503_at_the_api(
+    app: FastAPI, client: httpx.AsyncClient, make_token: TokenFactory, mock_jwks: MockJWKS
+) -> None:
+    # Warm the cache with the current key, then the auth server goes down and a token signed
+    # by a newly rotated key arrives: that is an outage (503), not a bad token (401).
+    await app.state.jwks.refresh()
+    mock_jwks.fail = True
+    app.state.jwks._attempted_at -= 31  # the warm-up fetch is now outside the refetch interval
+    rotated = new_keypair(kid="rotated-in")
+    resp = await client.post(
+        "/api/v1/_tx", headers={"Authorization": f"Bearer {make_token(key=rotated)}"}
+    )
+    assert resp.status_code == 503
+    assert resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+
+async def test_cold_start_outage_is_throttled() -> None:
+    mock = MockJWKS(keys=[new_keypair()], fail=True)
+    jwks = _client_for(mock, min_refetch_interval=30.0)
+    results = await asyncio.gather(
+        *(jwks.get_signing_key("any") for _ in range(20)), return_exceptions=True
+    )
+    assert all(isinstance(r, JWKSUnavailable) for r in results)
+    assert mock.fetches == 1  # one attempt per interval, even with nothing cached
+
+
+async def test_stale_keys_expire_after_max_stale() -> None:
+    key = new_keypair()
+    mock = MockJWKS(keys=[key])
+    jwks = _client_for(mock, ttl=0.0, max_stale=0.0, min_refetch_interval=0.0)
+    await jwks.refresh()
+    mock.fail = True
+    with pytest.raises(JWKSUnavailable):
+        await jwks.get_signing_key(key.kid)
+    assert jwks.is_warm is False
+
+
+async def test_mark_pending_during_lookup_is_not_overwritten() -> None:
+    gate = asyncio.Event()
+
+    async def slow_lookup(_uid: uuid.UUID) -> bool:
+        await gate.wait()
+        return False  # stale answer: read before the deletion committed
+
+    cache = PendingDeletionCache(lookup=slow_lookup)
+    user = uuid.uuid4()
+    task = asyncio.create_task(cache.is_pending(user))
+    await asyncio.sleep(0)
+    cache.mark_pending(user)
+    gate.set()
+    assert await task is True
+    assert await cache.is_pending(user) is True
+
+
+async def test_cache_stays_bounded_when_full_of_pending_marks() -> None:
+    async def nobody(_uid: uuid.UUID) -> bool:
+        return False
+
+    cache = PendingDeletionCache(lookup=nobody)
+    cache.MAX_ENTRIES = 3  # type: ignore[misc]
+    for _ in range(3):
+        cache.mark_pending(uuid.uuid4())
+    for _ in range(10):
+        assert await cache.is_pending(uuid.uuid4()) is False
+    assert len(cache._cache) == 3

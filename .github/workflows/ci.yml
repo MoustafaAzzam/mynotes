@@ -79,7 +79,7 @@ jobs:
       - run: uv sync --frozen
         working-directory: backend
       - name: Write backend/.env from the local stack
-        run: node scripts/write-local-env.mjs
+        run: node scripts/write-local-env.mjs --force
       - run: uv run pytest tests/integration
         working-directory: backend
 

@@ -25,5 +25,20 @@ Development and Review" items 2, 6, 7).
 - Frontend: lint, typecheck, `vitest`: **26 passed**.
 - Database: `supabase test db`: 17/17 (unchanged).
 
-## Re-review
-The fix commit was re-reviewed in a second fresh-context pass. The result is recorded below.
+## Re-review 1 (fresh context, `468f3f2..8c79a8b`)
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| R1 | major | With an unknown `kid` during an auth outage, the swallowed refetch error made the API answer 401, which signs the user out, instead of 503 | `get_signing_key` returns None **only** when a successful fetch confirms the kid is unknown; otherwise it raises `JWKSUnavailable` (→ 503). Test at API level |
+| R2 | major | The failed-fetch throttle only applied with a warm cache, so a cold start during an outage queued one 3-attempt fetch per request | Within the refetch interval after a failed attempt, `refresh` raises immediately when nothing usable is cached. Test: 20 concurrent cold requests → 1 fetch |
+| R3 | major | Removing `shell` broke the Windows npm `supabase.cmd` shim | Both scripts use `execSync` with a fixed command string (shell lookup, no argument concatenation) |
+| R4 | pre-existing | A `mark_pending` racing an in-flight lookup could be overwritten by a stale False | After the lookup, an existing pending mark wins. Test with an interleaved lookup |
+| R5 | minor | Stale-while-error had no age bound, and `/ready` stayed green | `max_stale` (default 6 × TTL = 1 h); `is_warm` means usable within max_stale. Test |
+| R6 | minor | `supabase:env` overwrote existing env files | Kept unless `--force` (CI passes `--force`) |
+| R7 | minor | Missing `PUBLISHABLE_KEY` was written as the string `undefined` | Validated; exits 1 with a clear message |
+| R8 | minor | The cache was unbounded once full of pending marks | When still full after eviction, answer without caching. Test |
+
+Verification: backend `pytest` **88 passed** (73 unit, 15 integration), ruff, mypy clean.
+
+## Re-review 2
+A narrow fresh-context pass over the round-1 fixes; result below.

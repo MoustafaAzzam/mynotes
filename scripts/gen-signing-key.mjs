@@ -1,7 +1,7 @@
 // Generates a local ES256 JWT signing key for the Supabase stack (research R4) and writes it,
 // as the JSON array the CLI expects, to supabase/signing_keys.json (gitignored).
 // The key is never printed.
-import { execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 
 const target = new URL("../supabase/signing_keys.json", import.meta.url);
@@ -9,7 +9,9 @@ if (existsSync(target) && !process.argv.includes("--force")) {
   console.log("supabase/signing_keys.json already exists (use --force to replace it).");
   process.exit(0);
 }
-const out = execFileSync("supabase", ["gen", "signing-key", "--algorithm", "ES256"], {
+// A fixed command string run through the shell: this also finds npm-installed CLIs, which on
+// Windows are `supabase.cmd` shims that Node refuses to start without a shell.
+const out = execSync("supabase gen signing-key --algorithm ES256", {
   encoding: "utf8",
   stdio: ["ignore", "pipe", "ignore"],
 });

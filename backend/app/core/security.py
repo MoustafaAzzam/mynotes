@@ -97,12 +97,21 @@ class PendingDeletionCache:
         if hit is not None and (hit[0] or now - hit[1] < self._ttl):
             return hit[0]
         pending = await self._lookup(user_id)
-        if len(self._cache) > self.MAX_ENTRIES:
-            # Evict only "not pending" entries: a pending mark must never be forgotten, or a
-            # user who just asked for deletion could get back in (Phase 2 review finding).
+        # A mark_pending() may have landed while the lookup was in flight: a pending mark must
+        # never be overwritten by an older "not pending" answer (Phase 2 re-review).
+        current = self._cache.get(user_id)
+        if current is not None and current[0]:
+            return True
+        if pending:
+            self._cache[user_id] = (True, now)
+            return True
+        if len(self._cache) >= self.MAX_ENTRIES:
+            # Evict only "not pending" entries; pending marks are never forgotten.
             self._cache = {uid: entry for uid, entry in self._cache.items() if entry[0]}
-        self._cache[user_id] = (pending, now)
-        return pending
+            if len(self._cache) >= self.MAX_ENTRIES:
+                return False  # full of pending marks: answer without caching (bounded memory)
+        self._cache[user_id] = (False, now)
+        return False
 
 
 class TokenVerifier:

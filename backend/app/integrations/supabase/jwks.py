@@ -37,6 +37,7 @@ class JWKSClient:
         url: str,
         *,
         ttl: float = 600.0,
+        max_stale: float | None = None,
         timeout: float = 3.0,
         max_attempts: int = 3,
         min_refetch_interval: float = 30.0,
@@ -44,6 +45,9 @@ class JWKSClient:
     ) -> None:
         self._url = url
         self._ttl = ttl
+        # Cached keys are trusted past the TTL only while refreshes fail, and never longer
+        # than this (revoked keys must not stay valid through a long outage).
+        self._max_stale = max_stale if max_stale is not None else 6 * ttl
         self._timeout = timeout
         self._max_attempts = max_attempts
         self._min_refetch_interval = min_refetch_interval
@@ -52,18 +56,28 @@ class JWKSClient:
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched_at: float | None = None  # last SUCCESSFUL fetch
         self._attempted_at: float | None = None  # last attempt, successful or not
+        self._last_attempt_ok = False
         self._lock = asyncio.Lock()
 
     async def aclose(self) -> None:
         if self._client is not None and self._owns_client:
             await self._client.aclose()
 
-    @property
-    def is_warm(self) -> bool:
-        return self._fetched_at is not None and bool(self._keys)
+    def _age(self) -> float | None:
+        return None if self._fetched_at is None else time.monotonic() - self._fetched_at
 
     def _fresh(self) -> bool:
-        return self._fetched_at is not None and (time.monotonic() - self._fetched_at) < self._ttl
+        age = self._age()
+        return age is not None and age < self._ttl
+
+    def _usable(self) -> bool:
+        """Keys exist and are not older than `max_stale` (stale-while-error bound)."""
+        age = self._age()
+        return bool(self._keys) and age is not None and age < self._max_stale
+
+    @property
+    def is_warm(self) -> bool:
+        return self._usable()
 
     def _recently_attempted(self) -> bool:
         return (
@@ -72,45 +86,66 @@ class JWKSClient:
         )
 
     async def get_signing_key(self, kid: str) -> jwt.PyJWK | None:
-        """Return the key for `kid`, or None if it is unknown even after one refetch.
+        """Return the key for `kid`; None only when a SUCCESSFUL fetch confirms it is unknown.
 
-        Raises `JWKSUnavailable` only when no keys are cached at all and fetching fails.
+        Raises `JWKSUnavailable` when the key set cannot be confirmed (fetch failing and no
+        usable cache, or an unknown `kid` that could not be checked), so callers answer 503
+        (an outage) rather than 401 (a bad token).
         """
         if not self._fresh():
-            try:
-                await self.refresh()
-            except JWKSUnavailable:
-                # Stale-while-error: keys rarely change, so keep verifying with the cached set
-                # during a short auth-server outage (Phase 2 review finding).
-                if not self._keys:
-                    raise
-                log.warning("jwks_serving_stale_keys")
+            await self.refresh()  # serves usable stale keys if the fetch fails
         key = self._keys.get(kid)
         if key is not None:
             return key
-        # Unknown kid: maybe the keys rotated. Refetch at most once per interval.
-        try:
-            await self.refresh(force=True, unknown_kid=kid)
-        except JWKSUnavailable:
-            if not self._keys:
-                raise
+        await self._refetch_for_unknown_kid(kid)
         return self._keys.get(kid)
 
-    async def refresh(self, *, force: bool = False, unknown_kid: str | None = None) -> None:
+    async def refresh(self) -> None:
+        """Make sure the cache is fresh; on failure keep usable stale keys or raise."""
+        async with self._lock:
+            if self._fresh():
+                return
+            if self._recently_attempted() and not self._last_attempt_ok:
+                # A fetch just failed: don't hammer the auth server (also on a cold start).
+                if self._usable():
+                    return
+                raise JWKSUnavailable("JWKS fetch recently failed")
+            try:
+                await self._fetch_and_store()
+            except JWKSUnavailable:
+                if self._usable():
+                    log.warning("jwks_serving_stale_keys")
+                    return
+                raise
+
+    async def force_refresh(self) -> None:
+        """Fetch now (ignores the TTL but still honours the refetch interval)."""
+        async with self._lock:
+            if self._recently_attempted():
+                if self._last_attempt_ok:
+                    return
+                raise JWKSUnavailable("JWKS fetch recently failed")
+            await self._fetch_and_store()
+
+    async def _refetch_for_unknown_kid(self, kid: str) -> None:
         async with self._lock:
             # Re-checked INSIDE the lock so concurrent requests collapse into one fetch.
-            if unknown_kid is not None and (
-                unknown_kid in self._keys or self._recently_attempted()
-            ):
+            if kid in self._keys:
                 return
-            if not force and self._fresh():
-                return
-            if self._keys and not force and self._recently_attempted():
-                return  # a fetch just failed; don't hammer the auth server
-            self._attempted_at = time.monotonic()
-            data = await self._fetch()
-            self._keys = self._parse(data)
-            self._fetched_at = time.monotonic()
+            if self._recently_attempted():
+                if self._last_attempt_ok:
+                    return  # confirmed recently: the kid really is unknown
+                raise JWKSUnavailable("cannot confirm unknown kid: JWKS fetch recently failed")
+            await self._fetch_and_store()
+
+    async def _fetch_and_store(self) -> None:
+        """Caller holds the lock."""
+        self._attempted_at = time.monotonic()
+        self._last_attempt_ok = False
+        data = await self._fetch()
+        self._keys = self._parse(data)
+        self._fetched_at = time.monotonic()
+        self._last_attempt_ok = True
 
     async def _fetch(self) -> dict[str, Any]:
         if self._client is None:
