@@ -82,13 +82,19 @@ class PendingDeletionCache:
         self._lookup = lookup
         self._ttl = ttl
         self._cache: dict[uuid.UUID, tuple[bool, float]] = {}
+        self._generation = 0  # bumped by set_lookup; results of older lookups are discarded
 
     def set_lookup(self, lookup: DeletionLookup) -> None:
         self._lookup = lookup
+        self._generation += 1
         self._cache.clear()
 
     def mark_pending(self, user_id: uuid.UUID) -> None:
-        """Called right after a deletion request so the user is locked out immediately."""
+        """Called right after a deletion request so the user is locked out immediately.
+
+        Always recorded, even past MAX_ENTRIES: forgetting a mark would let the user back in.
+        These marks are bounded in practice by the account-deletion rate limit (3/hour/user).
+        """
         self._cache[user_id] = (True, time.monotonic())
 
     async def is_pending(self, user_id: uuid.UUID) -> bool:
@@ -96,22 +102,23 @@ class PendingDeletionCache:
         now = time.monotonic()
         if hit is not None and (hit[0] or now - hit[1] < self._ttl):
             return hit[0]
+        generation = self._generation
         pending = await self._lookup(user_id)
+        if generation != self._generation:
+            # The lookup was replaced while this one ran: ask the new lookup instead.
+            return await self.is_pending(user_id)
         # A mark_pending() may have landed while the lookup was in flight: a pending mark must
         # never be overwritten by an older "not pending" answer (Phase 2 re-review).
         current = self._cache.get(user_id)
         if current is not None and current[0]:
             return True
-        if pending:
-            self._cache[user_id] = (True, now)
-            return True
         if len(self._cache) >= self.MAX_ENTRIES:
             # Evict only "not pending" entries; pending marks are never forgotten.
             self._cache = {uid: entry for uid, entry in self._cache.items() if entry[0]}
             if len(self._cache) >= self.MAX_ENTRIES:
-                return False  # full of pending marks: answer without caching (bounded memory)
-        self._cache[user_id] = (False, now)
-        return False
+                return pending  # still full: answer without caching (bounded memory)
+        self._cache[user_id] = (pending, now)
+        return pending
 
 
 class TokenVerifier:

@@ -47,7 +47,7 @@ class JWKSClient:
         self._ttl = ttl
         # Cached keys are trusted past the TTL only while refreshes fail, and never longer
         # than this (revoked keys must not stay valid through a long outage).
-        self._max_stale = max_stale if max_stale is not None else 6 * ttl
+        self._max_stale = max(ttl, max_stale if max_stale is not None else 6 * ttl)
         self._timeout = timeout
         self._max_attempts = max_attempts
         self._min_refetch_interval = min_refetch_interval
@@ -102,6 +102,8 @@ class JWKSClient:
 
     async def refresh(self) -> None:
         """Make sure the cache is fresh; on failure keep usable stale keys or raise."""
+        if self._lock.locked() and self._usable():
+            return  # another request is already refreshing: serve the stale keys meanwhile
         async with self._lock:
             if self._fresh():
                 return
@@ -118,15 +120,6 @@ class JWKSClient:
                     return
                 raise
 
-    async def force_refresh(self) -> None:
-        """Fetch now (ignores the TTL but still honours the refetch interval)."""
-        async with self._lock:
-            if self._recently_attempted():
-                if self._last_attempt_ok:
-                    return
-                raise JWKSUnavailable("JWKS fetch recently failed")
-            await self._fetch_and_store()
-
     async def _refetch_for_unknown_kid(self, kid: str) -> None:
         async with self._lock:
             # Re-checked INSIDE the lock so concurrent requests collapse into one fetch.
@@ -139,12 +132,23 @@ class JWKSClient:
             await self._fetch_and_store()
 
     async def _fetch_and_store(self) -> None:
-        """Caller holds the lock."""
-        self._attempted_at = time.monotonic()
-        self._last_attempt_ok = False
-        data = await self._fetch()
-        self._keys = self._parse(data)
-        self._fetched_at = time.monotonic()
+        """Caller holds the lock.
+
+        Only a real outcome is recorded: a cancelled fetch (client disconnect, `/ready`
+        timeout) leaves the throttle state untouched, so the next request simply refetches.
+        A document without any usable key counts as a failed fetch and keeps the old keys.
+        """
+        try:
+            data = await self._fetch()
+            keys = self._parse(data)
+            if not keys:
+                raise JWKSUnavailable("JWKS document has no usable keys")
+        except JWKSUnavailable:
+            self._attempted_at = time.monotonic()
+            self._last_attempt_ok = False
+            raise
+        self._keys = keys
+        self._fetched_at = self._attempted_at = time.monotonic()
         self._last_attempt_ok = True
 
     async def _fetch(self) -> dict[str, Any]:
@@ -175,9 +179,10 @@ class JWKSClient:
             kid = jwk.get("kid")
             alg = jwk.get("alg")
             # Only asymmetric public keys with an explicit, allowed algorithm are accepted.
-            if not isinstance(kid, str) or alg not in ALLOWED_KEY_ALGORITHMS:
+            kty = jwk.get("kty")
+            if not isinstance(kid, str) or not isinstance(alg, str) or not isinstance(kty, str):
                 continue
-            if jwk.get("kty") not in {"EC", "RSA"} or "d" in jwk:
+            if alg not in ALLOWED_KEY_ALGORITHMS or kty not in {"EC", "RSA"} or "d" in jwk:
                 continue
             try:
                 keys[kid] = jwt.PyJWK(jwk)

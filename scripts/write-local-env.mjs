@@ -6,26 +6,41 @@ import { existsSync, writeFileSync } from "node:fs";
 
 const force = process.argv.includes("--force");
 
+const targets = {
+  backend: new URL("../backend/.env", import.meta.url),
+  frontend: new URL("../frontend/.env.local", import.meta.url),
+};
+if (!force && Object.values(targets).every((t) => existsSync(t))) {
+  console.log("backend/.env and frontend/.env.local exist; kept (use --force to overwrite).");
+  process.exit(0);
+}
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
 // Fixed command string through the shell (finds `supabase.cmd` shims on Windows too).
-const raw = execSync("supabase status -o json", {
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "ignore"],
-});
-const status = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+let status;
+try {
+  const raw = execSync("supabase status -o json", {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  status = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+} catch {
+  fail("Could not read `supabase status`. Is the local stack running (`supabase start`)?");
+}
 
 for (const field of ["API_URL", "PUBLISHABLE_KEY"]) {
   if (typeof status[field] !== "string" || status[field].length === 0) {
-    console.error(
-      `\`supabase status\` did not report ${field}. Is the stack running, and is the CLI ≥ 2.x?`,
-    );
-    process.exit(1);
+    fail(`\`supabase status\` did not report ${field}. Is the stack running, and is the CLI ≥ 2.x?`);
   }
 }
 const apiUrl = status.API_URL;
 const host = new URL(apiUrl).hostname;
 if (host !== "127.0.0.1" && host !== "localhost") {
-  console.error("Refusing to write env files for a non-local Supabase stack.");
-  process.exit(1);
+  fail("Refusing to write env files for a non-local Supabase stack.");
 }
 
 function write(relative, lines) {

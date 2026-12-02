@@ -40,5 +40,20 @@ Development and Review" items 2, 6, 7).
 
 Verification: backend `pytest` **88 passed** (73 unit, 15 integration), ruff, mypy clean.
 
-## Re-review 2
-A narrow fresh-context pass over the round-1 fixes; result below.
+## Re-review 2 (fresh context, `8c79a8b..013f2f2`)
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| S1 | major | A cancelled JWKS fetch (`/ready` timeout or client disconnect) was recorded as a failure, so a cold start returned 503 for 30 s | Throttle state is written only when a fetch actually finishes; a cancellation leaves it untouched. Test |
+| S2 | pre-existing | A JWKS document with no usable keys replaced the cache (everyone got 401), and list-valued `alg`/`kty` raised TypeError (500) | An empty parse counts as a failed fetch and the old keys are kept; type guards on `kid`/`alg`/`kty`. Parametrized test |
+| S3 | pre-existing | Requests with usable stale keys waited on the lock behind a slow retrying fetch (about 9 s) | `refresh` serves usable stale keys without waiting when a fetch is already running. Test |
+| S4 | pre-existing | A lookup in flight across `set_lookup` cached a stale answer | A generation counter discards results from the replaced lookup and asks the new one. Test |
+| S5 | minor | Pending results from lookups bypassed the size bound | Lookup results (True or False) are cached only within `MAX_ENTRIES`; `mark_pending` alone is always recorded (security mark, rate-limited 3/hour/user, documented). Test |
+| S6 | minor | `max_stale < ttl` kept `/ready` red | Clamped to at least `ttl`. Test |
+| S7 | minor | The env script showed a raw stack trace when the stack was down, and failed even when nothing would be written | try/catch with a clear message; exits early when both files exist and `--force` is absent. Checked by hand |
+| S8 | minor | `force_refresh` was dead code | Removed |
+
+Verification: backend `pytest` **96 passed**, ruff, mypy clean.
+
+## Re-review 3
+A narrow fresh-context pass over the round-2 fixes; result below.
