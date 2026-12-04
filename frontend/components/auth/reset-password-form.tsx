@@ -47,7 +47,17 @@ export function ResetPasswordForm() {
       const { error } = await getSupabaseBrowserClient().auth.updateUser({ password });
       if (error) {
         setPending(false);
-        setFormError(messageFor(error));
+        if (error.code === "weak_password" || error.code === "same_password") {
+          // Field problems go on the field (ui-states #8).
+          const message =
+            error.code === "same_password"
+              ? MESSAGES.samePassword
+              : error.message || MESSAGES.passwordTooShort;
+          setFieldErrors({ password: message });
+          focusFirstInvalid(formRef.current);
+        } else {
+          setFormError(messageFor(error));
+        }
         return;
       }
       router.replace(DEFAULT_NEXT);
@@ -110,9 +120,8 @@ function messageFor(error: {
 }): FormError {
   const transient = transientMessage(error);
   if (transient) return { message: transient };
-  if (error.code === "same_password") return { message: MESSAGES.samePassword };
-  if (error.code === "weak_password") {
-    return { message: error.message || MESSAGES.passwordTooShort };
+  if (error.code === "current_password_required" || error.code === "reauthentication_needed") {
+    return { message: MESSAGES.currentPasswordRequired, expired: true };
   }
   if (error.name === "AuthSessionMissingError" || error.code === "session_not_found") {
     return { message: MESSAGES.resetSessionMissing, expired: true };

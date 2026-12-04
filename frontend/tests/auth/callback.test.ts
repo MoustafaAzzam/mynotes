@@ -78,6 +78,24 @@ describe("GET /auth/callback", () => {
     expect(res.location).toBe(`${ORIGIN}/auth/verify?error=link_invalid`);
   });
 
+  it("sends a failed password-reset link to request a new reset link", async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { session: null }, error: { code: "x" } });
+    const res = await callback("?code=old&next=%2Fauth%2Freset-password");
+    expect(res.location).toBe(`${ORIGIN}/auth/forgot-password?error=link_invalid`);
+  });
+
+  it("sends a cancelled or failed Google sign-in back to /login", async () => {
+    const res = await callback("?error=access_denied&next=%2Fapp&via=google");
+    expect(exchangeCodeForSession).not.toHaveBeenCalled();
+    expect(res.location).toBe(`${ORIGIN}/login?error=google`);
+  });
+
+  it("follows /auth/done after a Google sign-in from the session-expired dialog", async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { session: {} }, error: null });
+    const res = await callback("?code=abc&next=%2Fauth%2Fdone&via=google");
+    expect(res.location).toBe(`${ORIGIN}/auth/done`);
+  });
+
   it("treats a thrown exchange as an invalid link", async () => {
     exchangeCodeForSession.mockRejectedValue(new Error("network"));
     const res = await callback("?code=abc");
@@ -92,6 +110,8 @@ describe("safeNext", () => {
     ["/app/notes/1?q=x", "/app/notes/1?q=x"],
     ["/app?tag=1", "/app?tag=1"],
     ["/auth/reset-password", "/auth/reset-password"],
+    ["/auth/done", "/auth/done"],
+    ["/auth/verify", "/app"],
     [null, "/app"],
     ["", "/app"],
     ["app", "/app"],

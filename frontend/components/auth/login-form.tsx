@@ -21,24 +21,28 @@ interface LoginFormProps {
   next?: string;
   /**
    * Embedded use (session-expired dialog, ui-states #17): called instead of navigating, so the
-   * page underneath stays mounted. Google sign-in and the sign-up link are hidden, because both
-   * leave the page.
+   * page underneath stays mounted. Google opens in a new tab there, and the sign-up link is
+   * hidden, because it would leave the page.
    */
   onSuccess?: (user: User | null) => void;
   defaultEmail?: string;
+  /** `google`: a Google sign-in came back from `/auth/callback` without a session. */
+  initialError?: "google";
 }
 
 type FieldErrors = { email?: string; password?: string };
 type FormError = { message: string; unconfirmedEmail?: string } | null;
 
 /** Email/password sign-in (T046; FR-AUTH-02, FR-AUTH-03; spec US1 scenario 8). */
-export function LoginForm({ next, onSuccess, defaultEmail = "" }: LoginFormProps) {
+export function LoginForm({ next, onSuccess, defaultEmail = "", initialError }: LoginFormProps) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [email, setEmail] = useState(defaultEmail);
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [formError, setFormError] = useState<FormError>(null);
+  const [formError, setFormError] = useState<FormError>(
+    initialError === "google" ? { message: MESSAGES.googleIncomplete } : null,
+  );
   const [pending, setPending] = useState(false);
   const embedded = onSuccess !== undefined;
   const target = safeNext(next);
@@ -141,9 +145,15 @@ export function LoginForm({ next, onSuccess, defaultEmail = "" }: LoginFormProps
         </SubmitButton>
       </form>
 
-      {embedded ? null : (
+      <Divider />
+      {embedded ? (
+        <GoogleButton
+          next="/auth/done"
+          newTab
+          onError={(m) => setFormError(m ? { message: m } : null)}
+        />
+      ) : (
         <>
-          <Divider />
           <GoogleButton next={target} onError={(m) => setFormError(m ? { message: m } : null)} />
           <p className="text-center text-sm text-muted-foreground">
             New to MyNotes?{" "}

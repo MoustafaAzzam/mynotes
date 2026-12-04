@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { safeNext } from "@/lib/auth/redirect";
 import { updateSession } from "@/lib/supabase/middleware";
 
 /**
@@ -7,7 +8,7 @@ import { updateSession } from "@/lib/supabase/middleware";
  *
  * - Every matched request refreshes the Supabase session cookies.
  * - `/app/**` requires a session; otherwise → `/login?next=<path>`.
- * - `/login` and `/signup` send signed-in users to `/app`.
+ * - `/login` and `/signup` send signed-in users on to a safe `next`, or `/app`.
  *
  * This is a UX guard only. The API enforces authentication on every request (Art. III.1).
  */
@@ -34,7 +35,8 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   }
 
   if (AUTH_PAGES.has(pathname) && user) {
-    return redirectWithCookies(new URL("/app", request.url), response);
+    const next = safeNext(request.nextUrl.searchParams.get("next"));
+    return redirectWithCookies(new URL(next, request.url), response);
   }
 
   return response;

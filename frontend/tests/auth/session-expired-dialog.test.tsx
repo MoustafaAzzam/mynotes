@@ -12,7 +12,9 @@ import { SessionExpiredDialog } from "@/components/auth/session-expired-dialog";
 const session = {
   user: { id: "u1", email: "me@test.local" },
   sessionExpired: true,
+  switchingAccount: false,
   clearSessionExpired: vi.fn(),
+  recheckSession: vi.fn(),
 };
 vi.mock("@/lib/session-context", () => ({ useSession: () => session }));
 
@@ -29,7 +31,9 @@ function Draft() {
 
 beforeEach(() => {
   session.sessionExpired = true;
+  session.switchingAccount = false;
   session.clearSessionExpired.mockReset();
+  session.recheckSession.mockReset().mockResolvedValue(undefined);
   auth.signInWithPassword.mockReset();
   router.replace.mockReset();
 });
@@ -55,8 +59,9 @@ describe("SessionExpiredDialog", () => {
     expect(screen.getByLabelText(/^email$/i)).toHaveValue("me@test.local");
     // The draft is still in the DOM (hidden from assistive tech by the modal, not removed).
     expect(document.querySelector('textarea[aria-label="Draft"]')).not.toBeNull();
-    // No Google button inside the dialog: it would navigate away from the draft.
-    expect(screen.queryByRole("button", { name: /google/i })).not.toBeInTheDocument();
+    // Google is offered for password-less accounts, in a new tab so the draft stays put.
+    expect(screen.getByRole("button", { name: /continue with google.*new tab/i })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /create an account/i })).not.toBeInTheDocument();
   });
 
   it("cannot be dismissed with Escape", async () => {
@@ -65,6 +70,43 @@ describe("SessionExpiredDialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(session.clearSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it("opens Google in a new tab that ends on /auth/done", async () => {
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    auth.signInWithOAuth.mockResolvedValue({
+      data: { url: "https://auth.test/google" },
+      error: null,
+    });
+    render(<SessionExpiredDialog />);
+    await userEvent.click(await screen.findByRole("button", { name: /google.*new tab/i }));
+    await waitFor(() => expect(tab.location.href).toBe("https://auth.test/google"));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(auth.signInWithOAuth).toHaveBeenCalledWith({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?next=%2Fauth%2Fdone&via=google`,
+        skipBrowserRedirect: true,
+      },
+    });
+  });
+
+  it("picks up a sign-in from another tab on focus or on request", async () => {
+    render(<SessionExpiredDialog />);
+    await screen.findByRole("alertdialog");
+    window.dispatchEvent(new Event("focus"));
+    expect(session.recheckSession).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: /signed in in another tab/i }));
+    expect(session.recheckSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays up as 'Switching account' while the page reloads for another account", async () => {
+    session.switchingAccount = true;
+    render(<SessionExpiredDialog />);
+    expect(await screen.findByRole("alertdialog", { name: /switching account/i })).toBeVisible();
+    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
   });
 
   it("closes after signing in inline, without navigating", async () => {

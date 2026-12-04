@@ -99,6 +99,25 @@ test("US1 reset: forgot password, set a new one, old one stops working", async (
   await expect(page).toHaveURL(/\/app$/);
 });
 
+test("a normal session can't use the reset-password page", async ({ page }, info) => {
+  const email = uniqueEmail("noreset", info.project.name);
+  await signUpAndVerify(page, email);
+  await signOut(page);
+  await signIn(page, email, PASSWORD);
+  await expect(page).toHaveURL(/\/app$/);
+
+  await page.goto("/auth/reset-password");
+  await expect(page.getByRole("heading", { name: "This reset link has expired" })).toBeVisible();
+  await expect(page.getByLabel("New password", { exact: true })).toHaveCount(0);
+});
+
+test("an expired reset link leads to requesting a new one", async ({ page }) => {
+  await page.goto("/auth/callback?code=not-a-real-code&next=%2Fauth%2Freset-password");
+  await expect(page).toHaveURL(/\/auth\/forgot-password\?error=link_invalid/);
+  await expect(formAlert(page)).toHaveText(/reset link is invalid or has expired/i);
+  await expect(page.getByRole("button", { name: "Send reset link" })).toBeVisible();
+});
+
 test("an invalid email link explains itself and offers a new one", async ({ page }) => {
   await page.goto("/auth/callback?code=not-a-real-code");
   await expect(page).toHaveURL(/\/auth\/verify\?error=link_invalid/);
@@ -124,7 +143,9 @@ test("Google sign-in is offered and starts at the auth server", async ({ page })
     // request goes to Supabase's authorize endpoint for Google.
     const request = page.waitForRequest((r) => r.url().includes("/auth/v1/authorize"));
     await google.click();
-    expect((await request).url()).toContain("provider=google");
+    const url = new URL((await request).url());
+    expect(url.searchParams.get("provider")).toBe("google");
+    expect(url.searchParams.get("redirect_to")).toContain("/auth/callback?next=%2Fapp&via=google");
   }
 });
 

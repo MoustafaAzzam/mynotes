@@ -148,8 +148,13 @@ describe("LoginForm", () => {
     await userEvent.click(screen.getByRole("button", { name: /continue with google/i }));
     expect(auth.signInWithOAuth).toHaveBeenCalledWith({
       provider: "google",
-      options: { redirectTo: `${ORIGIN}/auth/callback?next=%2Fapp%2Fnotes%2F9` },
+      options: { redirectTo: `${ORIGIN}/auth/callback?next=%2Fapp%2Fnotes%2F9&via=google` },
     });
+  });
+
+  it("explains a Google sign-in that didn't finish", () => {
+    render(<LoginForm initialError="google" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/google sign-in didn't finish/i);
   });
 });
 
@@ -185,7 +190,37 @@ describe("SignupForm", () => {
     await userEvent.type(field(/^email$/i), "new@test.local");
     await userEvent.type(field(/^password$/i), "password123");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/password is too weak/i);
+    await waitFor(() => expectFieldError(field(/^password$/i), /password is too weak/i));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("puts a server-rejected email on the email field", async () => {
+    auth.signUp.mockResolvedValue(authError("email_address_invalid", "x", 400));
+    render(<SignupForm />);
+    await userEvent.type(field(/^email$/i), "new@test.local");
+    await userEvent.type(field(/^password$/i), "password123");
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await waitFor(() => expectFieldError(field(/^email$/i), /enter a valid email address/i));
+  });
+
+  it("does not blame the connection for a server fault", async () => {
+    auth.signUp.mockResolvedValue(authError("unexpected_failure", "x", 500));
+    render(<SignupForm />);
+    await userEvent.type(field(/^email$/i), "new@test.local");
+    await userEvent.type(field(/^password$/i), "password123");
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/something went wrong on our side/i);
+    expect(alert).not.toHaveTextContent(/connection/i);
+  });
+
+  it("blames the connection when the request never got an answer", async () => {
+    auth.signUp.mockResolvedValue(authError("", "Failed to fetch", 0));
+    render(<SignupForm />);
+    await userEvent.type(field(/^email$/i), "new@test.local");
+    await userEvent.type(field(/^password$/i), "password123");
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/check your connection/i);
   });
 
   it("reports rate limiting in plain words", async () => {
@@ -253,6 +288,20 @@ describe("ResetPasswordForm", () => {
     await userEvent.type(field(/^new password$/i), "password123");
     await userEvent.type(field(/^confirm new password$/i), "password123");
     await userEvent.click(screen.getByRole("button", { name: /update password/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/different from your current/i);
+    await waitFor(() => expectFieldError(field(/^new password$/i), /different from your current/i));
+  });
+
+  it("sends a session without a fresh reset link to request one", async () => {
+    auth.updateUser.mockResolvedValue(authError("current_password_required", "x", 400));
+    render(<ResetPasswordForm />);
+    await userEvent.type(field(/^new password$/i), "password123");
+    await userEvent.type(field(/^confirm new password$/i), "password123");
+    await userEvent.click(screen.getByRole("button", { name: /update password/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/needs a fresh reset link/i);
+    expect(screen.getByRole("link", { name: /request a new link/i })).toHaveAttribute(
+      "href",
+      "/auth/forgot-password",
+    );
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });

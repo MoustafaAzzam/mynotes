@@ -52,7 +52,14 @@ export function SignupForm() {
       // which emails have accounts (Supabase also hides this while confirmations are on).
       if (error && error.code !== "user_already_exists" && error.code !== "email_exists") {
         setPending(false);
-        setFormError(messageFor(error));
+        const outcome = outcomeFor(error);
+        if ("field" in outcome) {
+          // Server-side field problems are shown on the field, like client ones (ui-states #8).
+          setFieldErrors({ [outcome.field]: outcome.message });
+          focusFirstInvalid(formRef.current);
+        } else {
+          setFormError(outcome.form);
+        }
         return;
       }
       router.push(`/auth/verify?${new URLSearchParams({ email: trimmed })}`);
@@ -105,19 +112,21 @@ export function SignupForm() {
   );
 }
 
-function messageFor(error: { code?: string; message?: string; status?: number }): string {
+type Outcome = { field: "email" | "password"; message: string } | { form: string };
+
+function outcomeFor(error: { code?: string; message?: string; status?: number }): Outcome {
   const transient = transientMessage(error);
-  if (transient) return transient;
+  if (transient) return { form: transient };
   switch (error.code) {
     case "weak_password":
       // Supabase names the rule that failed (length, character classes, leaked password).
-      return error.message || MESSAGES.passwordTooShort;
+      return { field: "password", message: error.message || MESSAGES.passwordTooShort };
     case "email_address_invalid":
-      return MESSAGES.invalidEmail;
+      return { field: "email", message: MESSAGES.invalidEmail };
     case "signup_disabled":
     case "email_provider_disabled":
-      return MESSAGES.signupDisabled;
+      return { form: MESSAGES.signupDisabled };
     default:
-      return MESSAGES.signupFailed;
+      return { form: MESSAGES.signupFailed };
   }
 }

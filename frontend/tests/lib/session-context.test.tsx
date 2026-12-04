@@ -39,7 +39,7 @@ beforeEach(() => {
   replace.mockReset();
   Object.defineProperty(window, "location", {
     configurable: true,
-    value: { ...originalLocation, replace },
+    value: { pathname: "/app/notes/1", search: "?q=x", replace },
   });
 });
 
@@ -48,12 +48,16 @@ afterEach(() => {
 });
 
 function Probe() {
-  const { user, sessionExpired, signOut } = useSession();
+  const { user, sessionExpired, switchingAccount, signOut, clearSessionExpired, recheckSession } =
+    useSession();
   return (
     <>
       <p>user:{user?.id ?? "none"}</p>
       <p>expired:{String(sessionExpired)}</p>
+      <p>switching:{String(switchingAccount)}</p>
       <button onClick={() => void signOut()}>out</button>
+      <button onClick={clearSessionExpired}>clear</button>
+      <button onClick={() => void recheckSession()}>recheck</button>
     </>
   );
 }
@@ -82,13 +86,48 @@ describe("SessionProvider", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("a different account without a sign-out here reloads the page", async () => {
+  it("a different account without a sign-out here reloads the page and keeps it covered", async () => {
     renderProvider();
     await screen.findByText("user:a");
     act(() => expire());
     act(() => listener("SIGNED_IN", { user: { id: "b" } }));
-    expect(replace).toHaveBeenCalledWith("/app");
+    expect(replace).toHaveBeenCalledWith("/app/notes/1?q=x");
     expect(screen.getByText("user:a")).toBeInTheDocument();
+    expect(screen.getByText("switching:true")).toBeInTheDocument();
+    // The login form's onSuccess must not uncover the previous user's page.
+    act(() => screen.getByText("clear").click());
+    expect(screen.getByText("expired:true")).toBeInTheDocument();
+    act(() => listener("TOKEN_REFRESHED", { user: { id: "b" } }));
+    expect(screen.getByText("expired:true")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("an account switch on /login reloads to the pending safe next", async () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { pathname: "/login", search: "?next=%2Fapp%2Fnotes%2F7", replace },
+    });
+    renderProvider();
+    await screen.findByText("user:a");
+    act(() => listener("SIGNED_IN", { user: { id: "b" } }));
+    expect(replace).toHaveBeenCalledWith("/app/notes/7");
+  });
+
+  it("recheckSession picks up a same-account sign-in from another tab", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    act(() => expire());
+    act(() => screen.getByText("recheck").click());
+    await waitFor(() => expect(screen.getByText("expired:false")).toBeInTheDocument());
+    expect(auth.getUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("recheckSession leaves the dialog up while there is still no session", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    act(() => expire());
+    auth.getUser.mockResolvedValue({ data: { user: null } });
+    await act(async () => screen.getByText("recheck").click());
     expect(screen.getByText("expired:true")).toBeInTheDocument();
   });
 

@@ -8,7 +8,8 @@
 export const DEFAULT_NEXT = "/app";
 
 const PROBE_ORIGIN = "http://next.invalid";
-const EXACT_ALLOWED = new Set(["/app", "/auth/reset-password"]);
+/** `/auth/done` is where a Google sign-in started from the session-expired dialog ends. */
+const EXACT_ALLOWED = new Set(["/app", "/auth/reset-password", "/auth/done"]);
 
 export function safeNext(next: string | null | undefined): string {
   if (!next || !next.startsWith("/") || next.startsWith("//")) return DEFAULT_NEXT;
@@ -31,7 +32,21 @@ export function safeNext(next: string | null | undefined): string {
   return allowed ? `${url.pathname}${url.search}` : DEFAULT_NEXT;
 }
 
-/** The `/auth/callback` URL that email links and Google sign-in return to. */
-export function callbackUrl(origin: string, next: string): string {
-  return `${origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
+export const RESET_PASSWORD_PATH = "/auth/reset-password";
+
+/**
+ * The `/auth/callback` URL that email links and Google sign-in return to. `via=google` lets
+ * the callback send a failed Google sign-in back to `/login` rather than to the email-link page.
+ */
+export function callbackUrl(origin: string, next: string, via?: "google"): string {
+  const params = new URLSearchParams({ next: safeNext(next) });
+  if (via) params.set("via", via);
+  return `${origin}/auth/callback?${params}`;
+}
+
+/** Where `/auth/callback` sends a link it could not use, by the flow that produced it. */
+export function callbackFailurePath(next: string, via: string | null): string {
+  if (via === "google") return "/login?error=google";
+  if (next === RESET_PASSWORD_PATH) return "/auth/forgot-password?error=link_invalid";
+  return "/auth/verify?error=link_invalid";
 }

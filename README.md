@@ -73,7 +73,10 @@ Configuration** and set:
   `?next=` value.
 
 Keep the default email templates: their `{{ .ConfirmationURL }}` link already returns to
-`/auth/callback`. Also turn on **Confirm email** and set the minimum password length to 8.
+`/auth/callback`. Also turn on **Confirm email**, set the minimum password length to 8, and turn on
+**Require current password when updating** (under Authentication → Providers → Email). That
+matches `require_current_password` locally: a signed-in session alone can't change the password,
+only a reset link or the current password can.
 
 ### Google sign-in
 

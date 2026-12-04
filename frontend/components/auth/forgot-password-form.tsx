@@ -14,11 +14,13 @@ import { callbackUrl } from "@/lib/auth/redirect";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 /** Request a password-reset email (T050; FR-AUTH-05). */
-export function ForgotPasswordForm() {
+export function ForgotPasswordForm({ linkInvalid = false }: { linkInvalid?: boolean }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string>();
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(
+    linkInvalid ? MESSAGES.resetLinkInvalid : null,
+  );
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 

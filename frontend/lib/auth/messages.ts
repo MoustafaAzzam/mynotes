@@ -23,6 +23,12 @@ export const MESSAGES = {
   emailNotConfirmed: "Confirm your email before signing in. Check your inbox for the link.",
   rateLimited: "Too many attempts. Wait a few minutes and try again.",
   network: "Can't reach MyNotes. Check your connection and try again.",
+  service: "Something went wrong on our side. Try again in a moment.",
+  googleIncomplete: "Google sign-in didn't finish. Try again, or use your email and password.",
+  resetLinkInvalid: "That reset link is invalid or has expired. Request a new one below.",
+  recoveryOnly: "This page only works from a password-reset link.",
+  currentPasswordRequired:
+    "For your security, changing your password needs a fresh reset link. Request one below.",
   samePassword: "Choose a password different from your current one.",
   resetSessionMissing: "Your reset link has expired. Request a new one.",
   signupFailed: "Couldn't create your account. Try again.",
@@ -42,14 +48,14 @@ export function isRateLimited(error: AuthErrorLike): boolean {
   return error.status === 429 || RATE_LIMIT_CODES.has(error.code ?? "");
 }
 
-/** Fetch failures surface as status 0 (AuthRetryableFetchError) or a 5xx from the gateway. */
-export function isUnreachable(error: AuthErrorLike): boolean {
-  return error.status === 0 || (error.status !== undefined && error.status >= 500);
-}
-
-/** Copy for problems that are not about the account itself, or null. */
+/**
+ * Copy for problems that are not about the account itself, or null. A fetch that never got a
+ * response (AuthRetryableFetchError, status 0) is a connectivity problem; any 5xx is a fault on
+ * the server side, where "check your connection" would mislead.
+ */
 export function transientMessage(error: AuthErrorLike): string | null {
   if (isRateLimited(error)) return MESSAGES.rateLimited;
-  if (isUnreachable(error)) return MESSAGES.network;
+  if (error.status === 0) return MESSAGES.network;
+  if (error.status !== undefined && error.status >= 500) return MESSAGES.service;
   return null;
 }
