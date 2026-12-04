@@ -104,7 +104,7 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
 
 ## R6. Rich-text editor and storage format
 
-- **Decision**: **Tiptap 2** (ProseMirror) with StarterKit (paragraph, heading 1–3, bold, italic,
+- **Decision**: **Tiptap 3** (ProseMirror; T056 spike GO, was Tiptap 2 before React 19) with StarterKit (paragraph, heading 1–3, bold, italic,
   bullet/ordered list, list item, blockquote, code, hard break, history) + Underline + Link
   (`autolink`, `openOnClick: false`, `protocols: http, https, mailto`, `rel="noopener noreferrer nofollow"`,
   `target="_blank"`) + custom **`image`** and **`fileAttachment`** nodes (frontend-spec §5) whose

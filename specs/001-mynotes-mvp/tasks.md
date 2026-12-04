@@ -157,7 +157,7 @@ conflict compare/reapply.
 
 ### Editor spike (gate for the editor dependency)
 
-- [ ] T056 [US2] Tiptap spike in `frontend/spikes/tiptap/` per research R6: Next 15 / React 19 client component (ADR-0005) with `ssr:false`, StarterKit+Underline+Link, custom `image`/`fileAttachment` nodes (attachmentId only), JSON round-trip identical, paste from Word/Docs/web keeps only allow-listed nodes, keyboard/screen-reader toolbar, Arabic RTL input, MIT licence check; write the go/no-go in `docs/reports/T056.md` (if no-go: compare Lexical and stop for owner decision)
+- [X] T056 [US2] Tiptap spike in `frontend/spikes/tiptap/` per research R6: Next 15 / React 19 client component (ADR-0005) with `ssr:false`, StarterKit+Underline+Link, custom `image`/`fileAttachment` nodes (attachmentId only), JSON round-trip identical, paste from Word/Docs/web keeps only allow-listed nodes, keyboard/screen-reader toolbar, Arabic RTL input, MIT licence check; write the go/no-go in `docs/reports/T056.md` (if no-go: compare Lexical and stop for owner decision)
 
 ### Tests for User Story 2 ⚠️ write first, must fail
 
