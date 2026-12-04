@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
  * is not enough, and the auth server refuses it too (`require_current_password`).
  */
 export default async function ResetPasswordPage() {
-  const supabase = createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

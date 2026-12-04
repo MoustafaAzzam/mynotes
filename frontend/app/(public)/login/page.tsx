@@ -6,13 +6,14 @@ import { LoginForm } from "@/components/auth/login-form";
 export const metadata: Metadata = { title: "Sign in" };
 
 /** `/login` (T046). Signed-in visitors are sent on by the middleware. */
-export default function LoginPage({
+export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: { next?: string | string[]; error?: string | string[] };
+  searchParams: Promise<{ next?: string | string[]; error?: string | string[] }>;
 }) {
-  const next = typeof searchParams.next === "string" ? searchParams.next : undefined;
-  const initialError = searchParams.error === "google" ? "google" : undefined;
+  const query = await searchParams;
+  const next = typeof query.next === "string" ? query.next : undefined;
+  const initialError = query.error === "google" ? "google" : undefined;
   return (
     <AuthCard title="Sign in" description="Welcome back. Your notes are waiting.">
       <LoginForm next={next} initialError={initialError} />

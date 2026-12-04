@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const {
     data: { user },
-  } = await createSupabaseServerClient().auth.getUser();
+  } = await (await createSupabaseServerClient()).auth.getUser();
   if (!user) redirect("/login?next=%2Fapp");
 
   return (

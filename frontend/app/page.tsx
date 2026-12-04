@@ -8,6 +8,6 @@ export const dynamic = "force-dynamic";
 export default async function Home(): Promise<never> {
   const {
     data: { user },
-  } = await createSupabaseServerClient().auth.getUser();
+  } = await (await createSupabaseServerClient()).auth.getUser();
   redirect(user ? "/app" : "/login");
 }

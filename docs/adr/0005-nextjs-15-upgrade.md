@@ -1,0 +1,22 @@
+# ADR-0005: Upgrade the web app from Next.js 14 to Next.js 15.5 (React 19)
+
+- **Status**: Accepted (2026-12-04, owner decision on PR #11)
+- **Context**:
+  - The CI dependency audit (T054) reported 30 advisories in `next@14.2.35`. Three are critical: unauthenticated remote code execution (GHSA-p293-qw3h-jr36, GHSA-2xp9-vwfh-vxw4, GHSA-2464-fhr4-w9xw).
+  - 14.2.35 is the last 14.x release, so the fixes exist only in 15.5.28 and later.
+  - Plan and frontend-spec §1 specified "Next.js 14.x".
+- **Decision**:
+  - Upgrade to `next@15.5.29` (the 15.x backport line) and `eslint-config-next@15.5.29`, and to React 19, which Next.js 15 requires.
+  - Code changes:
+    - `cookies()` is async now, so `createSupabaseServerClient()` became async and its callers await it.
+    - Page `searchParams` are promises and are awaited.
+  - Next 15 pins `postcss@8.4.31`, which has 2 high advisories. A pnpm override (`next>postcss: ^8.5.18`, in `pnpm-workspace.yaml`) moves it within the same major. Remove the override once Next ships a patched postcss.
+  - This ADR supersedes "Next.js 14.x" in plan.md and frontend-spec §1. Everything else in the frontend design stays the same.
+- **Consequences**:
+  - (+) `pnpm audit --prod --audit-level high` is clean, and the 15.x line still receives security backports.
+  - (+) All checks pass after the upgrade: unit tests (117), E2E (54), lint, typecheck and build.
+  - (−) `next lint` is deprecated in 15. It will need to move to the ESLint CLI before any Next 16 upgrade.
+  - (−) The Tiptap spike (T056) must confirm compatibility with React 19.
+- **Alternatives rejected**:
+  - Next.js 16 (latest): a larger jump mid-MVP.
+  - Staying on 14: unpatched critical vulnerabilities.

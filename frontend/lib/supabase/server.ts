@@ -9,9 +9,10 @@ import { config } from "@/lib/config";
 /**
  * Server Supabase client for Server Components, Route Handlers and Server Actions — AUTH ONLY
  * (T033; Art. III.3). Create one per request; never share it between users.
+ * Async since Next.js 15, where `cookies()` returns a promise.
  */
-export function createSupabaseServerClient(): SupabaseClient {
-  const cookieStore = cookies();
+export async function createSupabaseServerClient(): Promise<SupabaseClient> {
+  const cookieStore = await cookies();
   return createServerClient(config.supabaseUrl, config.supabasePublishableKey, {
     auth: { flowType: "pkce" },
     cookies: {

@@ -25,7 +25,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (searchParams.has("error") || searchParams.has("error_code") || !code) return failed();
 
   try {
-    const { error } = await createSupabaseServerClient().auth.exchangeCodeForSession(code);
+    const { error } = await (await createSupabaseServerClient()).auth.exchangeCodeForSession(code);
     if (error) return failed();
   } catch {
     return failed();

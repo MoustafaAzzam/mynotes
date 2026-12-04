@@ -9,13 +9,14 @@ export const metadata: Metadata = { title: "Confirm your email" };
  * `/auth/verify` (T049): "check your email" after sign-up, or the explanation for a link that
  * `/auth/callback` could not use, with a way to get a new one.
  */
-export default function VerifyPage({
+export default async function VerifyPage({
   searchParams,
 }: {
-  searchParams: { email?: string | string[]; error?: string | string[] };
+  searchParams: Promise<{ email?: string | string[]; error?: string | string[] }>;
 }) {
-  const email = typeof searchParams.email === "string" ? searchParams.email : "";
-  const failed = searchParams.error !== undefined;
+  const query = await searchParams;
+  const email = typeof query.email === "string" ? query.email : "";
+  const failed = query.error !== undefined;
 
   if (failed) {
     return (

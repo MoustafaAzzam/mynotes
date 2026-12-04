@@ -4,7 +4,7 @@ A private, responsive personal notes web app. Users sign in with email/password 
 rich-text notes that are saved only when they press **Save**, and organize them with pins, colors
 and tags.
 
-- **Frontend**: Next.js 14 (App Router), TypeScript, Tailwind, shadcn/ui — `frontend/`
+- **Frontend**: Next.js 15.5 (App Router, React 19; ADR-0005), TypeScript, Tailwind, shadcn/ui — `frontend/`
 - **Backend**: FastAPI modular monolith (Python 3.12, uv) — `backend/`
 - **Data platform**: Supabase (Postgres, Auth, private Storage) — `supabase/`
 - **Design docs**: [`specs/001-mynotes-mvp/`](specs/001-mynotes-mvp/) (spec, plan, data model,

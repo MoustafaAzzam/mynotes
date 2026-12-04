@@ -111,7 +111,7 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
   only attributes are `attachmentId` (+ `alt` for images). They are rendered by resolving a
   60 s signed URL through the API; no URL is ever stored in the document. Content stored as
   ProseMirror JSON in `notes.content jsonb`; editor HTML is never persisted.
-  - **Spike first** (frontend-spec §5): before locking the dependency, verify Next.js 14 App
+  - **Spike first** (frontend-spec §5): before locking the dependency, verify Next.js 15 (React 19; ADR-0005) App
     Router compatibility (client component, no SSR of the editor), the required extensions and
     custom nodes, JSON round-trip identical on reload, paste from Word/Google Docs/web (only
     allow-listed nodes survive), keyboard and screen-reader accessibility (toolbar
@@ -166,7 +166,7 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
   - `updated_at` comparison (clock-precision issues).
   - Last-write-wins (violates FR-NOTE-12).
 
-## R8. Unsaved-changes guard in Next.js 14 App Router
+## R8. Unsaved-changes guard in the Next.js App Router (15.x since ADR-0005)
 
 - **Decision**: `useUnsavedChangesGuard(isDirty)` combines (a) a `beforeunload` listener for
   reload/close, (b) a capture-phase click interceptor on internal `<a>` elements in the app
