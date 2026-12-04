@@ -48,3 +48,13 @@ A fresh-context `/code-review high` of the round-2 fixes (`36bba95..7ce2ffe`) fo
 | 5 (nit) | A test comment had the wrong lengths | Corrected |
 
 Checks after the fixes: frontend unit 181; typecheck and lint clean; E2E 96/96 with no server render errors.
+
+## Round 4
+A fresh-context `/code-review high` of the round-3 fixes (`7ce2ffe..756564b`) found 1 important finding and 1 nit; it confirmed the `typeof window` guard and the un-awaited cache update are correct.
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | When a change removed the last block, the guard's range ran past the end of the document and threw, so Backspace into an empty last paragraph did nothing | The range is capped at the document size; nothing to check when it is empty. A unit test deletes a trailing block both ways |
+| 2 (nit) | A Back/Forward restore showed the saved note under a "New note" tab | `NewNoteScreen` sets the title when it restores a saved note |
+
+Checks after the fixes: frontend unit 182; typecheck and lint clean; E2E 96/96 with no server errors.

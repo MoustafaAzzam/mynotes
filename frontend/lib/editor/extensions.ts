@@ -165,7 +165,10 @@ export const AllowListGuard = Extension.create({
             Math.max(from, diffEnd ? diffEnd.b : state.doc.content.size),
           );
           const tr = state.tr;
-          state.doc.nodesBetween(from, Math.max(from + 1, to), (node, pos) => {
+          // Removing the last block leaves `from` at the end of the document: nothing to check.
+          const end = Math.min(state.doc.content.size, Math.max(from + 1, to));
+          if (from >= end) return null;
+          state.doc.nodesBetween(from, end, (node, pos) => {
             const name = node.type.name;
             if (name === "orderedList") {
               const { start, type } = node.attrs as { start: unknown; type: unknown };

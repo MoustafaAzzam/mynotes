@@ -86,6 +86,18 @@ describe("pasted attributes are normalized to allow-listed values", () => {
     expect(find(editor.getJSON(), "orderedList")?.attrs).toMatchObject({ start: 7 });
   });
 
+  it("deleting the last block works (the changed range is at the end)", () => {
+    const editor = new Editor({ extensions: editorExtensions(), content: "<p>a</p><p></p>" });
+    editors.push(editor);
+    editor.commands.focus("end");
+    expect(() => editor.commands.joinBackward()).not.toThrow();
+    expect(editor.getJSON().content).toHaveLength(1);
+
+    editor.commands.setContent("<p>a</p><p>b</p>");
+    expect(() => editor.commands.deleteRange({ from: 3, to: 6 })).not.toThrow();
+    expect(editor.getText()).toBe("a");
+  });
+
   it("code block language", () => {
     const doc = paste('<pre><code class="language-js{1,3}">x</code></pre>');
     expect(find(doc, "codeBlock")?.attrs).toMatchObject({ language: null });

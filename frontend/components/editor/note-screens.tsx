@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileQuestion } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -45,6 +45,10 @@ export function NewNoteScreen() {
   const [savedId] = useState(() =>
     typeof window === "undefined" ? null : (NOTE_PATH.exec(window.location.pathname)?.[1] ?? null),
   );
+  useEffect(() => {
+    // The restored route's static metadata says "New note"; this is a saved note.
+    if (savedId) document.title = "Note · MyNotes";
+  }, [savedId]);
   if (savedId) return <ExistingNoteScreen noteId={savedId} />;
   return <NoteEditor />;
 }
