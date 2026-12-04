@@ -38,6 +38,12 @@ jobs:
   web:
     name: Web (lint, typecheck, vitest, build)
     runs-on: ubuntu-latest
+    # next.config.mjs and lib/config.ts validate these at load time (lint loads the config too).
+    # Placeholders only: this job never talks to Supabase or the API.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -51,10 +57,6 @@ jobs:
       - run: pnpm -C frontend typecheck
       - run: pnpm -C frontend test
       - run: pnpm -C frontend build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
-          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
 
   db:
     name: DB (pgTAP + API integration against the local stack)
@@ -63,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -91,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

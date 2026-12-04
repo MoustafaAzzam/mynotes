@@ -13,7 +13,8 @@ if (existsSync(target) && !process.argv.includes("--force")) {
 // Windows are `supabase.cmd` shims that Node refuses to start without a shell.
 const out = execSync("supabase gen signing-key --algorithm ES256", {
   encoding: "utf8",
-  stdio: ["ignore", "pipe", "ignore"],
+  // stderr is shown so a CLI failure explains itself; the key itself only goes to stdout.
+  stdio: ["ignore", "pipe", "inherit"],
 });
 const key = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
 if (key.kty !== "EC" || key.alg !== "ES256" || !key.d) {
