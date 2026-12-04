@@ -53,23 +53,30 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
   const editor = useNoteEditor({ note });
   const guard = useUnsavedChangesGuard(editor.isDirty);
 
-  // A new note moves to its own address after the first save, once nothing is unsaved (typing
-  // may have continued during the save; until then it stays here, guarded). A real router
-  // navigation keeps Back/Forward correct, and the cancelled flag stops it if this editor has
-  // gone away meanwhile (US2 review). The note is already in the query cache.
+  // A new note takes its own address after the first save (US2 review, two rounds):
+  // - only once nothing is unsaved: typing may continue during the save, and until it is saved
+  //   the page stays here with the Back-button guard in place;
+  //   not while the "Discard?" dialog is open, so the user's own navigation choice wins;
+  // - with `history.replaceState`, which Next.js keeps in sync without remounting: the
+  //   editor, its focus, caret and undo history stay, so nothing typed meanwhile is lost
+  //   (NewNoteScreen shows the saved note if Back/Forward later restores this entry);
+  // - never after this editor has gone away (the cleanup cancels a pending change).
   const isNew = note === null;
   const { noteId, isDirty } = editor;
-  const { release, router } = guard;
+  const { release, confirmOpen } = guard;
   useEffect(() => {
-    if (!isNew || !noteId || isDirty) return;
+    if (!isNew || !noteId || isDirty || confirmOpen) return;
     let cancelled = false;
     void release().then(() => {
-      if (!cancelled) router.replace(`/app/notes/${noteId}`);
+      const target = `/app/notes/${noteId}`;
+      if (!cancelled && window.location.pathname !== target) {
+        window.history.replaceState(null, "", target);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [isNew, noteId, isDirty, release, router]);
+  }, [isNew, noteId, isDirty, confirmOpen, release]);
 
   const { save, canSave } = editor;
   useEffect(() => {

@@ -36,6 +36,8 @@ describe("isAllowedHref mirrors the server's string rule", () => {
     "http://example.com/a?b=c#d",
     "https://user@example.com",
     "mailto:me@example.com",
+    // 2,040 code points but 3,060 UTF-16 units: the server counts code points.
+    `https://example.com/${"😀".repeat(1020)}${"a".repeat(1001)}`,
   ])("accepts %s", (href) => expect(isAllowedHref(href)).toBe(true));
 
   it.each([
@@ -50,6 +52,7 @@ describe("isAllowedHref mirrors the server's string rule", () => {
     "java\tscript:x",
     "mailto:",
     "",
+    `https://example.com/${"a".repeat(2030)}`,
   ])("rejects %j", (href) => expect(isAllowedHref(href)).toBe(false));
 });
 
@@ -103,6 +106,15 @@ describe("nesting depth", () => {
 
   it("counts levels as the server does", () => {
     expect(docDepth(nested(MAX_DEPTH))).toBe(MAX_DEPTH);
+  });
+
+  it("handles a document with more children than a call takes as arguments", () => {
+    const paragraph = { type: "paragraph", content: [{ type: "text", text: "x" }] };
+    const huge: JSONContent = {
+      type: "doc",
+      content: Array.from({ length: 200_000 }, () => paragraph),
+    };
+    expect(docDepth(huge)).toBe(3);
   });
 
   it("blocks saving a document nested deeper than the server allows", () => {

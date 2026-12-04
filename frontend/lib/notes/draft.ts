@@ -109,7 +109,11 @@ export function draftsEqual(a: NoteDraft, b: NoteDraft): boolean {
 
 /** Nesting depth, counted as the server does (the doc itself is level 1). */
 export function docDepth(node: JSONContent): number {
-  return 1 + Math.max(0, ...(node.content ?? []).map(docDepth));
+  // A loop, not Math.max(...children): a huge paste can have more children than a function
+  // call accepts as arguments (US2 review).
+  let deepest = 0;
+  for (const child of node.content ?? []) deepest = Math.max(deepest, docDepth(child));
+  return 1 + deepest;
 }
 
 /** Client mirror of the server's title/content rules (FR-NOTE-06). */

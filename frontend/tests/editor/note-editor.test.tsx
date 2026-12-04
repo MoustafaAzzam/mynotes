@@ -226,7 +226,7 @@ describe("new note", () => {
       expect.objectContaining({ title: "First", content: doc("milk") }),
     );
     await waitFor(() => expect(status()).toHaveTextContent("Saved"));
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/app/notes/${ID}`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/app/notes/${ID}`));
   });
 
   it("stays on the new-note page, guarded, while typing continued during the first save", async () => {
@@ -244,12 +244,12 @@ describe("new note", () => {
     resolve(makeNote({ title: "First", version: 1 }));
 
     await waitFor(() => expect(status()).toHaveTextContent("Unsaved changes"));
-    expect(router.replace).not.toHaveBeenCalled();
+    expect(window.location.pathname).not.toBe(`/app/notes/${ID}`);
     api.save.mockImplementation((_id: string, _v: number, body: { content: Note["content"] }) =>
       Promise.resolve(makeNote({ title: "First", version: 2, content: body.content })),
     );
     await userEvent.click(saveButton());
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/app/notes/${ID}`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/app/notes/${ID}`));
   });
 });
 

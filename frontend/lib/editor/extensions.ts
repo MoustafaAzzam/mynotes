@@ -20,7 +20,7 @@ export const LINK_PROTOCOLS = ["http", "https", "mailto"] as const;
  * `new URL()` is not enough: it accepts `https:example.com`, which the server rejects.
  */
 export function isAllowedHref(href: string): boolean {
-  if (!href || href.length > 2048 || /[\x00-\x20\x7f]/.test(href)) return false;
+  if (!href || [...href].length > 2048 || /[\x00-\x20\x7f]/.test(href)) return false;
   const colon = href.indexOf(":");
   if (colon <= 0) return false;
   const scheme = href.slice(0, colon).toLowerCase();
@@ -153,7 +153,13 @@ export const AllowListGuard = Extension.create({
       new Plugin({
         key: new PluginKey("allowListGuard"),
         appendTransaction(transactions, _oldState, state) {
-          if (!transactions.some((t) => t.docChanged)) return null;
+          // Only pasted or dropped content can carry foreign attribute values: typed content,
+          // toolbar links and loaded notes are already valid. Skipping other transactions keeps
+          // typing in large notes from walking the whole document (US2 review).
+          const external = transactions.some(
+            (t) => t.docChanged && (t.getMeta("paste") || t.getMeta("uiEvent") === "drop"),
+          );
+          if (!external) return null;
           const tr = state.tr;
           state.doc.descendants((node, pos) => {
             const name = node.type.name;

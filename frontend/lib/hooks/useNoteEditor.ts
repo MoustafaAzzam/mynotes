@@ -15,7 +15,7 @@
  *
  * "Saved" is shown only when the last 2xx was for exactly the current draft (ui-states rule).
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
 import { useCallback, useMemo, useReducer, useRef } from "react";
 
@@ -200,6 +200,19 @@ export interface NoteEditor {
   useMine(): void;
 }
 
+/**
+ * Stores a note the editor got from the server. A GET still in flight (the open-time refetch)
+ * is cancelled first, and an older version never replaces a newer one, so a slow response
+ * can't put an outdated copy in the cache (US2 review).
+ */
+async function putInCache(queryClient: QueryClient, note: Note): Promise<void> {
+  const key = noteKeys.detail(note.id);
+  await queryClient.cancelQueries({ queryKey: key });
+  queryClient.setQueryData<Note>(key, (cached) =>
+    cached && cached.version > note.version ? cached : note,
+  );
+}
+
 export function useNoteEditor({ note = null }: { note?: Note | null } = {}): NoteEditor {
   const queryClient = useQueryClient();
   const [state, dispatch] = useReducer(reducer, note, initialState);
@@ -247,14 +260,14 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
           : await notesApi.create(body);
       dispatch({ type: "saved", note: saved, sent });
       rememberSave(saved.id, Date.now());
-      queryClient.setQueryData(noteKeys.detail(saved.id), saved);
+      await putInCache(queryClient, saved);
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
     } catch (caught) {
       const error = asApiError(caught);
       if (error.kind === "conflict" && current.noteId) {
         try {
           const latest = await notesApi.get(current.noteId);
-          queryClient.setQueryData(noteKeys.detail(latest.id), latest);
+          await putInCache(queryClient, latest);
           dispatch({ type: "conflict", latest });
         } catch (reloadError) {
           const reload = asApiError(reloadError);

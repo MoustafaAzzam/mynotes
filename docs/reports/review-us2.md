@@ -19,3 +19,19 @@ A fresh-context `/code-review high` of `d48546d..d58da7c` found 8 important find
 Checks after the fixes: backend 240 passed / 39 skipped; pgTAP 47; frontend unit 177; typecheck and lint clean; E2E 96/96 (6 projects).
 
 Known limits, not fixed here: signing out from the account menu while the editor is dirty isn't guarded; `beforeunload` is the only protection when the session switches accounts.
+
+## Round 2
+A fresh-context `/code-review high` of the round-1 fixes (`d58da7c..36bba95`) found 5 important findings and 3 nits, all about the new-note address change and reopening a note. All were accepted:
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | The open-time refetch could fail after the editor was showing and replace it, unsaved typing included, with an error screen | `ExistingNoteScreen` hands the note to the editor once; later refetch results and errors never reach a mounted editor |
+| 2 | `router.replace` after the first save remounted the editor: typing during the route change was lost, with focus, caret and undo | Back to `history.replaceState`, which keeps the editor mounted. Round 1's Back/Forward concern is handled where it arises: `NewNoteScreen` restored at a note's address shows that saved note. E2E presses Back to the note |
+| 3 | An open-time GET finishing after a save could put an older version in the cache | Saves cancel in-flight GETs for the note, and an older version never replaces a newer one in the cache |
+| 4 | `docDepth` spread every child into `Math.max`, so a huge paste could crash the editor | A loop; tested with 200,000 paragraphs |
+| 5 | A first save finishing while the "Discard?" dialog was open navigated away under it | The address change waits while the dialog is open |
+| 6 (nit) | DB rule violations mapped to 422 left no log | Logged with SQLSTATE and constraint name (in the US3 commit, which also edits `deps.py`) |
+| 7 (nit) | `AllowListGuard` walked the whole document on every keystroke | Runs only for pasted or dropped content |
+| 8 (nit) | `isAllowedHref` counted UTF-16 units, the server counts code points | Counts code points; tested |
+
+Checks after the fixes: frontend unit 180; typecheck and lint clean; E2E 96/96 (6 projects).
