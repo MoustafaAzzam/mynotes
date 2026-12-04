@@ -36,7 +36,7 @@ describe("isAllowedHref mirrors the server's string rule", () => {
     "http://example.com/a?b=c#d",
     "https://user@example.com",
     "mailto:me@example.com",
-    // 2,040 code points but 3,060 UTF-16 units: the server counts code points.
+    // 2,041 code points but 3,061 UTF-16 units: the server counts code points.
     `https://example.com/${"😀".repeat(1020)}${"a".repeat(1001)}`,
   ])("accepts %s", (href) => expect(isAllowedHref(href)).toBe(true));
 
@@ -66,6 +66,24 @@ describe("pasted attributes are normalized to allow-listed values", () => {
 
     const fine = paste('<ol start="3" type="a"><li><p>one</p></li></ol>');
     expect(find(fine, "orderedList")?.attrs).toMatchObject({ start: 3, type: "a" });
+  });
+
+  it("a typed list shortcut with a huge number starts at 1", () => {
+    const editor = new Editor({ extensions: editorExtensions(), content: "" });
+    editors.push(editor);
+    const typeText = (text: string) => {
+      const { from, to } = editor.state.selection;
+      const handled = editor.view.someProp("handleTextInput", (f) =>
+        f(editor.view, from, to, text, () => editor.state.tr.insertText(text, from, to)),
+      );
+      if (!handled) editor.view.dispatch(editor.state.tr.insertText(text, from, to));
+    };
+    for (const ch of "2000000. ") typeText(ch);
+    expect(find(editor.getJSON(), "orderedList")?.attrs).toMatchObject({ start: 1 });
+
+    editor.commands.clearContent();
+    for (const ch of "7. ") typeText(ch);
+    expect(find(editor.getJSON(), "orderedList")?.attrs).toMatchObject({ start: 7 });
   });
 
   it("code block language", () => {

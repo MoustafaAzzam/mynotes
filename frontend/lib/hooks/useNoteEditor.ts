@@ -260,14 +260,14 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
           : await notesApi.create(body);
       dispatch({ type: "saved", note: saved, sent });
       rememberSave(saved.id, Date.now());
-      await putInCache(queryClient, saved);
+      void putInCache(queryClient, saved); // not awaited: Save is usable again at once
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
     } catch (caught) {
       const error = asApiError(caught);
       if (error.kind === "conflict" && current.noteId) {
         try {
           const latest = await notesApi.get(current.noteId);
-          await putInCache(queryClient, latest);
+          void putInCache(queryClient, latest);
           dispatch({ type: "conflict", latest });
         } catch (reloadError) {
           const reload = asApiError(reloadError);

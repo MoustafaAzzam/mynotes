@@ -71,6 +71,8 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
       const target = `/app/notes/${noteId}`;
       if (!cancelled && window.location.pathname !== target) {
         window.history.replaceState(null, "", target);
+        // The route (and its static <title>) stays "New note"; the tab should not.
+        document.title = "Note · MyNotes";
       }
     });
     return () => {

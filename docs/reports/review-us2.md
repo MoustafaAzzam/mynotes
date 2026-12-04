@@ -35,3 +35,16 @@ A fresh-context `/code-review high` of the round-1 fixes (`d58da7c..36bba95`) fo
 | 8 (nit) | `isAllowedHref` counted UTF-16 units, the server counts code points | Counts code points; tested |
 
 Checks after the fixes: frontend unit 180; typecheck and lint clean; E2E 96/96 (6 projects).
+
+## Round 3
+A fresh-context `/code-review high` of the round-2 fixes (`36bba95..7ce2ffe`) found 2 important findings and 3 nits. All were accepted:
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `NewNoteScreen` read `window` during the server render, so a direct load or reload of `/app/notes/new` failed on the server. It was hidden because the browser rendered the page itself instead: the server log had 36 `window is not defined` errors from one E2E run | The restore check reads `window` only in the browser (a restore is always a client render). After the rebuild, a full E2E run logs no server errors |
+| 2 | Limiting `AllowListGuard` to paste/drop missed input rules: typing `2000000. ` starts a list the server rejects | The guard runs on every change but checks only the changed range (`findDiffStart`/`findDiffEnd`), which keeps typing cheap; a unit test types the shortcut |
+| 3 (nit) | Awaiting the cache update kept `inFlight` set, so an immediate second Save could be dropped | The cache update is not awaited |
+| 4 (nit) | The tab title stayed "New note" after the address change | Set to "Note · MyNotes" together with the address |
+| 5 (nit) | A test comment had the wrong lengths | Corrected |
+
+Checks after the fixes: frontend unit 181; typecheck and lint clean; E2E 96/96 with no server render errors.

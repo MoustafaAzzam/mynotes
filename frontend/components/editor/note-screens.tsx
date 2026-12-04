@@ -40,7 +40,11 @@ export function NewNoteScreen() {
   // After the first save the editor gives this history entry the note's address (see
   // NoteEditor). If Back/Forward returns to that entry, Next.js restores this route at the
   // note's address: show the saved note, never a blank new-note editor.
-  const [savedId] = useState(() => NOTE_PATH.exec(window.location.pathname)?.[1] ?? null);
+  // A Back/Forward restore is always a client render; the server render (a direct load or
+  // reload of /app/notes/new) has no `window` and is never a restore.
+  const [savedId] = useState(() =>
+    typeof window === "undefined" ? null : (NOTE_PATH.exec(window.location.pathname)?.[1] ?? null),
+  );
   if (savedId) return <ExistingNoteScreen noteId={savedId} />;
   return <NoteEditor />;
 }

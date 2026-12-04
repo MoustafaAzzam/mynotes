@@ -152,16 +152,20 @@ export const AllowListGuard = Extension.create({
     return [
       new Plugin({
         key: new PluginKey("allowListGuard"),
-        appendTransaction(transactions, _oldState, state) {
-          // Only pasted or dropped content can carry foreign attribute values: typed content,
-          // toolbar links and loaded notes are already valid. Skipping other transactions keeps
-          // typing in large notes from walking the whole document (US2 review).
-          const external = transactions.some(
-            (t) => t.docChanged && (t.getMeta("paste") || t.getMeta("uiEvent") === "drop"),
+        appendTransaction(transactions, oldState, state) {
+          if (!transactions.some((t) => t.docChanged)) return null;
+          // Only the changed part is checked, so typing in a large note stays cheap. Every
+          // source of change is covered: paste and drop, but also input rules (typing
+          // "2000000. " starts a list at 2,000,000), US2 review rounds 2 and 3.
+          const from = oldState.doc.content.findDiffStart(state.doc.content);
+          if (from === null) return null;
+          const diffEnd = oldState.doc.content.findDiffEnd(state.doc.content);
+          const to = Math.min(
+            state.doc.content.size,
+            Math.max(from, diffEnd ? diffEnd.b : state.doc.content.size),
           );
-          if (!external) return null;
           const tr = state.tr;
-          state.doc.descendants((node, pos) => {
+          state.doc.nodesBetween(from, Math.max(from + 1, to), (node, pos) => {
             const name = node.type.name;
             if (name === "orderedList") {
               const { start, type } = node.attrs as { start: unknown; type: unknown };
