@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens (T038; research R16, R21). Values are HSL triplets consumed as
+ * `hsl(var(--token))` by tailwind.config.ts. Calm, neutral surfaces.
+ *
+ * Note colors (data-model `notes.color`): each has
+ *   --note-<c>         card/editor surface (text uses --foreground: WCAG AA ≥ 4.5:1)
+ *   --note-<c>-accent  swatch/indicator (≥ 3:1 against --background, non-text contrast)
+ * with separate light and dark values.
+ */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 40%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 85%;
+    --ring: 221 83% 45%;
+    --radius: 0.625rem;
+    --sidebar: 240 4.8% 97.5%;
+    --sidebar-foreground: 240 10% 3.9%;
+    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 240 4.8% 93%;
+    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-border: 240 5.9% 90%;
+    --sidebar-ring: 221 83% 45%;
+
+    --note-red: 0 86% 96%;
+    --note-red-accent: 0 72% 51%;
+    --note-orange: 30 100% 94%;
+    --note-orange-accent: 25 95% 45%;
+    --note-yellow: 50 100% 91%;
+    --note-yellow-accent: 43 96% 40%;
+    --note-green: 140 60% 93%;
+    --note-green-accent: 142 71% 33%;
+    --note-teal: 170 60% 92%;
+    --note-teal-accent: 173 80% 30%;
+    --note-blue: 214 100% 95%;
+    --note-blue-accent: 217 91% 50%;
+    --note-purple: 270 100% 96%;
+    --note-purple-accent: 271 76% 53%;
+    --note-pink: 327 73% 95%;
+    --note-pink-accent: 330 81% 50%;
+  }
+
+  .dark {
+    --background: 240 10% 5%;
+    --foreground: 0 0% 96%;
+    --card: 240 8% 8%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 8% 8%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 0 0% 96%;
+    --primary-foreground: 240 5.9% 10%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 70%;
+    --accent: 240 3.7% 17%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 75% 60%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 3.7% 18%;
+    --input: 240 3.7% 24%;
+    --ring: 213 94% 68%;
+    --sidebar: 240 8% 7%;
+    --sidebar-foreground: 0 0% 96%;
+    --sidebar-primary: 0 0% 96%;
+    --sidebar-primary-foreground: 240 5.9% 10%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 0 0% 96%;
+    --sidebar-border: 240 3.7% 18%;
+    --sidebar-ring: 213 94% 68%;
+
+    --note-red: 0 45% 18%;
+    --note-red-accent: 0 84% 65%;
+    --note-orange: 25 50% 17%;
+    --note-orange-accent: 27 96% 61%;
+    --note-yellow: 45 50% 16%;
+    --note-yellow-accent: 48 96% 56%;
+    --note-green: 145 40% 15%;
+    --note-green-accent: 142 69% 55%;
+    --note-teal: 175 45% 14%;
+    --note-teal-accent: 172 66% 50%;
+    --note-blue: 217 50% 18%;
+    --note-blue-accent: 213 94% 68%;
+    --note-purple: 270 40% 19%;
+    --note-purple-accent: 270 95% 75%;
+    --note-pink: 330 40% 18%;
+    --note-pink-accent: 329 86% 70%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    /* System font stack (research R21): no proprietary fonts are shipped. */
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      Roboto,
+      "Noto Sans",
+      "Noto Sans Arabic",
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+  }
+
+  /* Visible focus ring everywhere (Art. I.7). */
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+}

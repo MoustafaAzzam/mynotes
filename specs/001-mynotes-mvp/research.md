@@ -104,14 +104,14 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
 
 ## R6. Rich-text editor and storage format
 
-- **Decision**: **Tiptap 2** (ProseMirror) with StarterKit (paragraph, heading 1–3, bold, italic,
+- **Decision**: **Tiptap 3** (ProseMirror; T056 spike GO, was Tiptap 2 before React 19) with StarterKit (paragraph, heading 1–3, bold, italic,
   bullet/ordered list, list item, blockquote, code, hard break, history) + Underline + Link
   (`autolink`, `openOnClick: false`, `protocols: http, https, mailto`, `rel="noopener noreferrer nofollow"`,
   `target="_blank"`) + custom **`image`** and **`fileAttachment`** nodes (frontend-spec §5) whose
   only attributes are `attachmentId` (+ `alt` for images). They are rendered by resolving a
   60 s signed URL through the API; no URL is ever stored in the document. Content stored as
   ProseMirror JSON in `notes.content jsonb`; editor HTML is never persisted.
-  - **Spike first** (frontend-spec §5): before locking the dependency, verify Next.js 14 App
+  - **Spike first** (frontend-spec §5): before locking the dependency, verify Next.js 15 (React 19; ADR-0005) App
     Router compatibility (client component, no SSR of the editor), the required extensions and
     custom nodes, JSON round-trip identical on reload, paste from Word/Google Docs/web (only
     allow-listed nodes survive), keyboard and screen-reader accessibility (toolbar
@@ -166,7 +166,7 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
   - `updated_at` comparison (clock-precision issues).
   - Last-write-wins (violates FR-NOTE-12).
 
-## R8. Unsaved-changes guard in Next.js 14 App Router
+## R8. Unsaved-changes guard in the Next.js App Router (15.x since ADR-0005)
 
 - **Decision**: `useUnsavedChangesGuard(isDirty)` combines (a) a `beforeunload` listener for
   reload/close, (b) a capture-phase click interceptor on internal `<a>` elements in the app
@@ -272,6 +272,12 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
   - **Verification**: the Phase 2 RLS spike also runs `show lc_ctype`,
     `select show_trgm('مرحبا بالعالم')` and an `EXPLAIN` on an Arabic query against the local
     and test projects, and records the result in this section.
+    - *Local stack, 2026-12-02 (T031)*: Postgres 17, database ctype `en_US.UTF-8`, locale
+      provider ICU (`i`). `show_trgm('مرحبا بالعالم')` returns **14 trigrams** (hashed, because
+      they are multibyte), so Arabic letters count as alphanumeric and the GIN index can narrow
+      Arabic queries. On PG 16+ `show lc_ctype` no longer exists; the value is read from
+      `pg_database.datctype`. Still to do: the `EXPLAIN` on an Arabic query (T084, once the notes
+      table exists) and the same check on `mynotes-test` (T145).
   - **Arabic test cases** (required): Arabic-only, mixed-script, and Arabic-with-diacritics
     content. The expected results reflect plain matching: a query without tashkeel does
     **not** match text written with it.

@@ -20,7 +20,7 @@ organize notes with pins, colors and private tags. They can search and sort, att
 manage or delete their account.
 
 **Technical approach**: a pnpm/uv monorepo.
-- **Next.js 14** frontend on Vercel. It handles presentation and Supabase Auth sessions only.
+- **Next.js 15.5** frontend on Vercel (upgraded from 14, ADR-0005). It handles presentation and Supabase Auth sessions only.
 - **FastAPI modular monolith** on Render, Frankfurt. It owns every business rule and data
   operation through a versioned REST API (`/api/v1`).
 - **Supabase** in eu-west-1 (Ireland): Postgres, Auth and private Storage.
@@ -38,7 +38,7 @@ manage or delete their account.
 **Primary Dependencies**:
 - **API:** FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2 (async Core), asyncpg, PyJWT[crypto],
   httpx, filetype, structlog, slowapi, uvicorn.
-- **Web:** Next.js 14.2.x (App Router), React 18, Tailwind CSS, shadcn/ui
+- **Web:** Next.js 15.5.x (App Router), React 19 (ADR-0005; was 14.2.x / React 18), Tailwind CSS, shadcn/ui
   (Radix), @supabase/ssr + @supabase/supabase-js (auth only), @tanstack/react-query, Tiptap 2
   (StarterKit, Underline, Link), zod, next-themes.
 
@@ -80,7 +80,7 @@ major); API in a Linux container on Render (Frankfurt); web on Vercel (functions
 | I.4 | Title and content mandatory | Client + API + DB `check` constraints (data-model validation) | ✅ | ✅ |
 | I.5 | Permanent delete after confirmation; no Trash | `DELETE /notes/{id}` is a hard delete; confirmation dialog (ui-states #15) | ✅ | ✅ |
 | I.7 | Accessibility and feedback | ui-states contract (20 states); axe in E2E (SC-008) | ✅ | ✅ |
-| II | Approved stack only | Next 14.2.x, FastAPI, Supabase PG/Auth/Storage, pytest/Vitest/RTL/Playwright, Vercel + Render; secrets in Render/Vercel env, no Vault needed | ✅ | ✅ |
+| II | Approved stack only | Next 15.5.x (ADR-0005), FastAPI, Supabase PG/Auth/Storage, pytest/Vitest/RTL/Playwright, Vercel + Render; secrets in Render/Vercel env, no Vault needed | ✅ | ✅ |
 | II.10 | Monorepo, no microservices | One API service + one cron job built from the same code base (same image) | ✅ | ✅ |
 | III.1–2 | Next = presentation/auth; FastAPI = rules | Web uses Supabase only for auth; all data via `/api/v1` (R13) | ✅ | ✅ |
 | III.3 | Browser never queries tables | Tables in a non-exposed `app` schema; `anon` has no grants (R3) | ✅ | ✅ |
@@ -158,7 +158,7 @@ backend/                                  # FastAPI modular monolith (Python 3.1
 │       └── account_deletion.py
 ├── tests/{unit,integration,contract}/
 └── pyproject.toml, uv.lock, Dockerfile, .env.example, api.http
-frontend/                                 # Next.js 14 App Router (pnpm)
+frontend/                                 # Next.js 15 App Router (pnpm)
     ├── app/
     │   ├── page.tsx                      # "/" → redirect by auth state
     │   ├── (public)/login/page.tsx, (public)/signup/page.tsx

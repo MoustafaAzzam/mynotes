@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "26"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  api:
+    name: API (ruff, mypy, pytest unit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy app
+      - run: uv run pytest tests/unit
+
+  web:
+    name: Web (lint, typecheck, vitest, build)
+    runs-on: ubuntu-latest
+    # next.config.mjs and lib/config.ts validate these at load time (lint loads the config too).
+    # Placeholders only: this job never talks to Supabase or the API.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C frontend lint
+      - run: pnpm -C frontend format:check
+      - run: pnpm -C frontend typecheck
+      - run: pnpm -C frontend test
+      - run: pnpm -C frontend build
+
+  db:
+    name: DB (pgTAP + API integration against the local stack)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Throwaway ES256 key into the gitignored path (research R4, T009).
+      - run: node scripts/gen-signing-key.mjs --force
+      - run: supabase start
+      - run: supabase test db
+      # API integration tests incl. the RLS spike (T031) through the local pooler.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+        working-directory: backend
+      - name: Write backend/.env from the local stack
+        run: node scripts/write-local-env.mjs --force
+      - run: uv run pytest tests/integration
+        working-directory: backend
+
+  e2e:
+    name: E2E (Playwright, local stack + API + web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      # Local stack: Postgres, Auth (with Mailpit for emails), Storage. Throwaway signing key.
+      - run: node scripts/gen-signing-key.mjs --force
+      - run: supabase start
+      - name: Write backend/.env and frontend/.env.local from the local stack
+        run: node scripts/write-local-env.mjs --force
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+        working-directory: backend
+      - name: Start the API
+        working-directory: backend
+        run: nohup uv run uvicorn app.main:app --port 8000 > ../api.log 2>&1 &
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C frontend exec playwright install --with-deps chromium
+      - run: pnpm -C frontend build
+      - name: Start the web app
+        run: nohup pnpm -C frontend start > web.log 2>&1 &
+      - name: Wait for the API and the web app
+        run: |
+          for url in http://localhost:8000/api/v1/health http://localhost:3000/login; do
+            for i in $(seq 1 60); do curl -fsS -o /dev/null "$url" && break; sleep 1; done
+            curl -fsS -o /dev/null "$url"
+          done
+      - run: pnpm -C frontend e2e
+      - name: Upload the Playwright report and server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            api.log
+            web.log
+          retention-days: 7
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - name: pip-audit
+        working-directory: backend
+        run: |
+          uv export --frozen --no-dev --no-hashes --format requirements-txt > /tmp/requirements.txt
+          uv run pip-audit --strict -r /tmp/requirements.txt
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level high

@@ -1,0 +1,8 @@
+packages:
+  - frontend
+
+# Security: Next.js 15 pins postcss 8.4.31, which has two high advisories
+# (GHSA sourceMappingURL file read / path traversal, fixed in 8.5.18). Same major, so safe.
+# Remove when Next.js ships a patched postcss.
+overrides:
+  "next>postcss": "^8.5.18"

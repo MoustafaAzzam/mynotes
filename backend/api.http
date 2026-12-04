@@ -1,0 +1,11 @@
+### MyNotes API samples (VS Code REST Client / JetBrains HTTP client)
+@base = http://localhost:8000/api/v1
+
+### Liveness
+GET {{base}}/health
+
+### Readiness (DB + JWKS)
+GET {{base}}/ready
+
+### Anonymous access is refused (401 UNAUTHORIZED envelope)
+GET {{base}}/notes
