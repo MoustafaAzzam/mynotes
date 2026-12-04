@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { MESSAGES } from "@/lib/auth/messages";
@@ -24,26 +24,34 @@ export function GoogleButton({
   newTab?: boolean;
 }) {
   const [pending, setPending] = useState(false);
+  // One sign-in at a time: a second call would replace the single PKCE verifier cookie and
+  // break the first tab's code exchange.
+  const inFlight = useRef(false);
 
   // Back from Google's consent page can restore this page from the bfcache with the button
   // still disabled; re-enable it.
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setPending(false);
+      if (event.persisted) {
+        inFlight.current = false;
+        setPending(false);
+      }
     };
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
   async function start() {
+    if (inFlight.current) return;
     onError(null);
-    setPending(!newTab);
     // Open the tab inside the click, before any await, so popup blockers allow it.
     const tab = newTab ? window.open("", "_blank") : null;
     if (newTab && !tab) {
-      onError(MESSAGES.googleFailed);
+      onError(MESSAGES.popupBlocked);
       return;
     }
+    inFlight.current = true;
+    setPending(true);
     try {
       const { data, error } = await getSupabaseBrowserClient().auth.signInWithOAuth({
         provider: "google",
@@ -56,11 +64,15 @@ export function GoogleButton({
       if (tab) {
         tab.opener = null;
         tab.location.href = data.url;
+        // This page stays; allow another attempt (e.g. the user closed that tab).
+        inFlight.current = false;
+        setPending(false);
       }
       // Otherwise the browser is already leaving for Google; keep the button disabled.
     } catch {
       tab?.close();
       onError(MESSAGES.googleFailed);
+      inFlight.current = false;
       setPending(false);
     }
   }

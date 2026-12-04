@@ -46,7 +46,7 @@ export function callbackUrl(origin: string, next: string, via?: "google"): strin
 
 /** Where `/auth/callback` sends a link it could not use, by the flow that produced it. */
 export function callbackFailurePath(next: string, via: string | null): string {
-  if (via === "google") return "/login?error=google";
+  if (via === "google") return `/login?${new URLSearchParams({ error: "google", next })}`;
   if (next === RESET_PASSWORD_PATH) return "/auth/forgot-password?error=link_invalid";
   return "/auth/verify?error=link_invalid";
 }

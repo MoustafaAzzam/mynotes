@@ -15,6 +15,8 @@ const session = {
   switchingAccount: false,
   clearSessionExpired: vi.fn(),
   recheckSession: vi.fn(),
+  reloadNow: vi.fn(),
+  cancelSwitch: vi.fn(),
 };
 vi.mock("@/lib/session-context", () => ({ useSession: () => session }));
 
@@ -33,7 +35,9 @@ beforeEach(() => {
   session.sessionExpired = true;
   session.switchingAccount = false;
   session.clearSessionExpired.mockReset();
-  session.recheckSession.mockReset().mockResolvedValue(undefined);
+  session.recheckSession.mockReset().mockResolvedValue(false);
+  session.reloadNow.mockReset();
+  session.cancelSwitch.mockReset().mockResolvedValue(undefined);
   auth.signInWithPassword.mockReset();
   router.replace.mockReset();
 });
@@ -93,6 +97,27 @@ describe("SessionExpiredDialog", () => {
     });
   });
 
+  it("starts only one Google sign-in on a double click", async () => {
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    let resolve: (v: unknown) => void = () => {};
+    auth.signInWithOAuth.mockReturnValue(new Promise((r) => (resolve = r)));
+    render(<SessionExpiredDialog />);
+    const google = await screen.findByRole("button", { name: /google.*new tab/i });
+    await userEvent.dblClick(google);
+    expect(auth.signInWithOAuth).toHaveBeenCalledTimes(1);
+    resolve({ data: { url: "https://auth.test/google" }, error: null });
+    await waitFor(() => expect(tab.location.href).toBe("https://auth.test/google"));
+  });
+
+  it("says to allow pop-ups when the new tab is blocked", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    render(<SessionExpiredDialog />);
+    await userEvent.click(await screen.findByRole("button", { name: /google.*new tab/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/allow pop-ups/i);
+    expect(auth.signInWithOAuth).not.toHaveBeenCalled();
+  });
+
   it("picks up a sign-in from another tab on focus or on request", async () => {
     render(<SessionExpiredDialog />);
     await screen.findByRole("alertdialog");
@@ -100,13 +125,21 @@ describe("SessionExpiredDialog", () => {
     expect(session.recheckSession).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole("button", { name: /signed in in another tab/i }));
     expect(session.recheckSession).toHaveBeenCalledTimes(2);
+    // Still no session: say so instead of silently doing nothing.
+    expect(await screen.findByRole("status")).toHaveTextContent(/still signed out/i);
   });
 
-  it("stays up as 'Switching account' while the page reloads for another account", async () => {
+  it("covers the page during an account switch and offers both ways out", async () => {
     session.switchingAccount = true;
     render(<SessionExpiredDialog />);
-    expect(await screen.findByRole("alertdialog", { name: /switching account/i })).toBeVisible();
+    expect(
+      await screen.findByRole("alertdialog", { name: /a different account signed in/i }),
+    ).toBeVisible();
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /reload now/i }));
+    expect(session.reloadNow).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /sign out of the other account/i }));
+    expect(session.cancelSwitch).toHaveBeenCalled();
   });
 
   it("closes after signing in inline, without navigating", async () => {

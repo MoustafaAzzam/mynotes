@@ -25,10 +25,11 @@ export const MESSAGES = {
   network: "Can't reach MyNotes. Check your connection and try again.",
   service: "Something went wrong on our side. Try again in a moment.",
   googleIncomplete: "Google sign-in didn't finish. Try again, or use your email and password.",
-  resetLinkInvalid: "That reset link is invalid or has expired. Request a new one below.",
-  recoveryOnly: "This page only works from a password-reset link.",
-  currentPasswordRequired:
-    "For your security, changing your password needs a fresh reset link. Request one below.",
+  resetLinkInvalid:
+    "That reset link didn't work. Links work once, expire after an hour, and must be opened in the same browser that asked for them. Request a new one below, then open it in this browser.",
+  currentPasswordRequired: "For your security, changing your password needs a fresh reset link.",
+  popupBlocked: "Your browser blocked the new tab. Allow pop-ups for MyNotes and try again.",
+  stillSignedOut: "Still signed out. Finish signing in in the other tab first.",
   samePassword: "Choose a password different from your current one.",
   resetSessionMissing: "Your reset link has expired. Request a new one.",
   signupFailed: "Couldn't create your account. Try again.",

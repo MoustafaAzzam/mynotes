@@ -10,8 +10,12 @@ import { SessionProvider, useSession } from "@/lib/session-context";
 
 type Listener = (event: string, session: { user: { id: string } } | null) => void;
 let listener: Listener = () => {};
+let currentToken: string | null = "token-1";
 const auth = {
   getUser: vi.fn(),
+  getSession: vi.fn(async () => ({
+    data: { session: currentToken ? { access_token: currentToken } : null },
+  })),
   signOut: vi.fn(),
   onAuthStateChange: vi.fn((cb: Listener) => {
     listener = cb;
@@ -36,6 +40,7 @@ const originalLocation = window.location;
 beforeEach(() => {
   auth.getUser.mockResolvedValue({ data: { user: { id: "a" } } });
   auth.signOut.mockResolvedValue({ error: null });
+  currentToken = "token-1";
   replace.mockReset();
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -48,8 +53,16 @@ afterEach(() => {
 });
 
 function Probe() {
-  const { user, sessionExpired, switchingAccount, signOut, clearSessionExpired, recheckSession } =
-    useSession();
+  const {
+    user,
+    sessionExpired,
+    switchingAccount,
+    signOut,
+    clearSessionExpired,
+    recheckSession,
+    reloadNow,
+    cancelSwitch,
+  } = useSession();
   return (
     <>
       <p>user:{user?.id ?? "none"}</p>
@@ -58,6 +71,8 @@ function Probe() {
       <button onClick={() => void signOut()}>out</button>
       <button onClick={clearSessionExpired}>clear</button>
       <button onClick={() => void recheckSession()}>recheck</button>
+      <button onClick={reloadNow}>reload</button>
+      <button onClick={() => void cancelSwitch()}>cancel-switch</button>
     </>
   );
 }
@@ -91,7 +106,8 @@ describe("SessionProvider", () => {
     await screen.findByText("user:a");
     act(() => expire());
     act(() => listener("SIGNED_IN", { user: { id: "b" } }));
-    expect(replace).toHaveBeenCalledWith("/app/notes/1?q=x");
+    // The URL (note id, search) belongs to the previous account: start fresh at /app.
+    expect(replace).toHaveBeenCalledWith("/app");
     expect(screen.getByText("user:a")).toBeInTheDocument();
     expect(screen.getByText("switching:true")).toBeInTheDocument();
     // The login form's onSuccess must not uncover the previous user's page.
@@ -113,10 +129,39 @@ describe("SessionProvider", () => {
     expect(replace).toHaveBeenCalledWith("/app/notes/7");
   });
 
+  it("a cancelled switch reload is never a dead end", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    act(() => listener("SIGNED_IN", { user: { id: "b" } }));
+    expect(screen.getByText("switching:true")).toBeInTheDocument();
+    // E.g. a "leave page?" prompt answered "Stay": the cover offers both ways out.
+    act(() => screen.getByText("reload").click());
+    expect(replace).toHaveBeenCalledTimes(2);
+    await act(async () => screen.getByText("cancel-switch").click());
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(screen.getByText("switching:false")).toBeInTheDocument();
+    expect(screen.getByText("expired:true")).toBeInTheDocument();
+    // The previous account signs in again and gets its page back, without a reload.
+    act(() => listener("SIGNED_IN", { user: { id: "a" } }));
+    expect(screen.getByText("expired:false")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(2);
+  });
+
+  it("recheckSession ignores the token the API already rejected", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    act(() => expire());
+    await waitFor(() => expect(auth.getSession).toHaveBeenCalled());
+    await act(async () => screen.getByText("recheck").click());
+    expect(screen.getByText("expired:true")).toBeInTheDocument();
+  });
+
   it("recheckSession picks up a same-account sign-in from another tab", async () => {
     renderProvider();
     await screen.findByText("user:a");
     act(() => expire());
+    await waitFor(() => expect(auth.getSession).toHaveBeenCalled());
+    currentToken = "token-2";
     act(() => screen.getByText("recheck").click());
     await waitFor(() => expect(screen.getByText("expired:false")).toBeInTheDocument());
     expect(auth.getUser).toHaveBeenCalledTimes(2);

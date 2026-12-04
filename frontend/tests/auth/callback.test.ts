@@ -87,7 +87,7 @@ describe("GET /auth/callback", () => {
   it("sends a cancelled or failed Google sign-in back to /login", async () => {
     const res = await callback("?error=access_denied&next=%2Fapp&via=google");
     expect(exchangeCodeForSession).not.toHaveBeenCalled();
-    expect(res.location).toBe(`${ORIGIN}/login?error=google`);
+    expect(res.location).toBe(`${ORIGIN}/login?error=google&next=%2Fapp`);
   });
 
   it("follows /auth/done after a Google sign-in from the session-expired dialog", async () => {

@@ -26,5 +26,28 @@
 
 **Other checks**: `pnpm lint`, `format:check`, `typecheck` and `build` are clean. Backend: ruff, mypy and pytest are unchanged and passing.
 
-## Round 2 — re-review of the fixes
+## Round 2 — re-review of the round 1 fixes: 2 important findings, 8 nits; all fixed
+
+The account-switch guard had needed a fix in each round, so this round restructures it rather than patching it again (see the review-loop rule in review-phase2.md). The cover now always has two exits instead of depending on the reload completing.
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 1 | important | If the account-switch reload were cancelled, the cover would stay forever. This becomes reachable once T064 adds its "leave page?" prompt. | The cover ("A different account signed in") now always offers **Reload now** (`reloadNow`) and **Sign out of the other account** (`cancelSwitch`). `cancelSwitch` ends the new account's session in this browser and returns to "session expired". The previous account can then sign in again and save its draft, with no reload. |
+| 2 | important | The new reset-link failure copy dropped the "same browser" explanation, so a reset link opened on another device fails again with no reason given. | `resetLinkInvalid` now names all three causes and says to open the new link in this browser. |
+| 3 | nit | A failed Google sign-in lost `next`. | `/login?error=google&next=<safe next>`. |
+| 4 | nit | The switch reload kept the previous account's URL (note id, search term). | It now reloads to `/app`, or to the safe `next` when on `/login` or `/signup`. |
+| 5 | nit | A double click on "Google (new tab)" started two flows, so the second PKCE verifier broke the first. | An `inFlight` guard covers the click until the tab has its URL. |
+| 6 | nit | "I've signed in in another tab" gave no feedback, and a thrown error went unhandled. | `recheckSession` never rejects and resolves to a boolean. The dialog says "Still signed out…" when no session is found. |
+| 7 | nit | A recheck could close the dialog for the token the API had just rejected, which would loop. | The token in use at the 401 is remembered, and a recheck clears the dialog only for a different token. |
+| 8 | nit | The `currentPasswordRequired` copy said "below" when nothing was below it. | The copy is reworded. |
+| 9 | nit | `MESSAGES.recoveryOnly` was unused. | Removed. |
+| 10 | nit | A blocked pop-up showed a generic error. | A `popupBlocked` message now says to allow pop-ups. |
+
+**Tests**:
+- **Unit**: 112 in total (previously 108). Provider: two exits from a switch, a recheck ignores the rejected token, and reload to `/app`. Dialog: both exit buttons, "still signed out" feedback, one Google flow on a double click, and the blocked pop-up message.
+- **E2E**: 54 passed.
+
+**Note for T064**: the unsaved-changes guard may prompt on `beforeunload` during an account switch. The cover handles a "Stay" answer, so the guard needs no special case.
+
+## Round 3 — re-review of the round 2 fixes
 See below.

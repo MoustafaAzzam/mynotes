@@ -114,7 +114,7 @@ test("a normal session can't use the reset-password page", async ({ page }, info
 test("an expired reset link leads to requesting a new one", async ({ page }) => {
   await page.goto("/auth/callback?code=not-a-real-code&next=%2Fauth%2Freset-password");
   await expect(page).toHaveURL(/\/auth\/forgot-password\?error=link_invalid/);
-  await expect(formAlert(page)).toHaveText(/reset link is invalid or has expired/i);
+  await expect(formAlert(page)).toHaveText(/reset link didn.t work.*same browser/i);
   await expect(page.getByRole("button", { name: "Send reset link" })).toBeVisible();
 });
 
