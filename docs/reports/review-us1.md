@@ -77,5 +77,28 @@ Patching them would add more cases, so both were **removed**:
 - **Unit**: 114 passed. New or changed: the switch clears the cache, Reload can be retried, and the old account can't uncover the page; recheck errors have their own message; no stale feedback when the dialog reopens; the cover has a single Reload; the open-Google-tab note.
 - **E2E**: 54 passed.
 
-## Round 4 — re-review of the round 3 simplification
-See below.
+## Round 4 — re-review of the round 3 simplification: no important findings; gate closed
+
+The reviewer confirmed the one-way switch and the removal of rejected-token tracking hang together. It reported 1 pre-existing problem and 5 nits. All six were fixed without another round, under the rule that a round with no important findings closes the gate.
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 1 | pre-existing | If another account signs in in another tab through a server-side flow (Google, email link), this tab is never told, so its next save could use that account's token. | `SessionProvider` checks the cookie account on every `focus` and `visibilitychange`. A different account starts the switch cover. That check uses `getSession` locally, and only to cover the page, never to grant anything. |
+| 2 | nit | Outages (5xx, 429, unparseable responses) were reported as "still signed out" | `isOutage` maps them to `error`, which shows "Can't reach MyNotes…". |
+| 3 | nit | The "Google tab open" note went stale after a later failure | The note is cleared when the pop-up is blocked and when the call fails. |
+| 4 | nit | During a switch, the old page stayed mounted, so a cleared query could refetch under the new account | The new `AccountSwitchGate` (in `app/providers.tsx`) replaces the whole page with the cover, so the old page's components unmount. |
+| 5 | nit | Dialog feedback could survive a reopen that happened during the close animation | `ExpiredContent` is keyed by an opening counter. |
+| 6 | nit | Status messages were inserted together with their live region, so screen readers might not announce them | The `role="status"` containers are always rendered, and only their text changes. |
+
+**Tests**:
+- **Unit**: 117 passed. New: the gate replaces the page and offers a single Reload; returning to the tab with a different cookie account starts the switch; recheck reports an outage for 503, 429, status 0 and an undefined status.
+- **E2E**: 54 passed. lint, format, typecheck and build are clean.
+
+## Outcome
+
+The US1 review gate is **closed**: 4 rounds in total; the last had no important findings.
+
+**Accepted tradeoffs for the owner**:
+1. If a different account signs in in this browser while a draft is unsaved, the page reloads and the draft is lost. This keeps one account's data from ever reaching another.
+2. If the API and the auth server disagree about a token (an ops misconfiguration), the session-expired dialog can reopen on each request instead of being suppressed.
+3. A second "Google (new tab)" attempt cancels the first tab's sign-in. The UI says so.

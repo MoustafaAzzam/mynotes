@@ -28,9 +28,10 @@ interface SessionContextValue {
   sessionExpired: boolean;
   /**
    * True once another account has signed in without a sign-out in this tab. The page is
-   * covered for good and reloads: nothing on it may be saved under, or shown to, the new
-   * account. There is deliberately no way back to the old page (T055 review round 3); the cover
-   * only offers `reloadNow`, so a cancelled reload is never a dead end.
+   * replaced for good (`AccountSwitchGate` unmounts it) and reloads: nothing on it may be saved
+   * under, or shown to, the new account. There is deliberately no way back to the old page
+   * (T055 review round 3); the cover only offers `reloadNow`, so a cancelled reload is never a
+   * dead end.
    */
   switchingAccount: boolean;
   /** Reloads for the new account (again, if a "leave page?" prompt cancelled the first one). */
@@ -52,6 +53,12 @@ interface SessionContextValue {
 export type RecheckResult = "restored" | "signedOut" | "error";
 
 const SessionContext = createContext<SessionContextValue | null>(null);
+
+/** No answer, a server fault, a rate limit, or an unparseable response: not "signed out". */
+function isOutage(error: { status?: number }): boolean {
+  const { status } = error;
+  return status === undefined || status === 0 || status === 429 || status >= 500;
+}
 
 /**
  * Where to reload to after an account switch. On `/login` or `/signup` the new account chose
@@ -118,10 +125,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
     );
     const unsubscribeExpired = getApiClient().onSessionExpired(() => setSessionExpired(true));
+
+    // A sign-in finished on the server (`/auth/callback`: Google, email link) in another tab
+    // changes the shared cookies without telling this tab. Check whenever the user comes back,
+    // before they can save anything here (T055 review round 4). getSession() reads the cookies
+    // locally; it is only used to start the switch cover, never to grant anything.
+    const onReturn = () => {
+      if (document.visibilityState !== "visible") return;
+      void supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          const current = data.session?.user;
+          if (current && lastUserId.current && current.id !== lastUserId.current) track(current);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+
     return () => {
       active = false;
       sub.subscription.unsubscribe();
       unsubscribeExpired();
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
     };
   }, [track]);
 
@@ -133,7 +160,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       // getUser() reads the current cookies and validates the token with the auth server.
       const { data, error } = await getSupabaseBrowserClient().auth.getUser();
-      if (!data.user) return error && error.status === 0 ? "error" : "signedOut";
+      if (!data.user) return error && isOutage(error) ? "error" : "signedOut";
       // A different account starts the switch cover instead.
       if (!track(data.user)) return "signedOut";
       setSessionExpired(false);

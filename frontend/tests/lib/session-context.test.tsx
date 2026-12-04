@@ -10,8 +10,10 @@ import { SessionProvider, useSession } from "@/lib/session-context";
 
 type Listener = (event: string, session: { user: { id: string } } | null) => void;
 let listener: Listener = () => {};
+let cookieUser: { id: string } | null = { id: "a" };
 const auth = {
   getUser: vi.fn(),
+  getSession: vi.fn(async () => ({ data: { session: cookieUser ? { user: cookieUser } : null } })),
   signOut: vi.fn(),
   onAuthStateChange: vi.fn((cb: Listener) => {
     listener = cb;
@@ -36,6 +38,7 @@ const originalLocation = window.location;
 beforeEach(() => {
   auth.getUser.mockResolvedValue({ data: { user: { id: "a" } } });
   auth.signOut.mockResolvedValue({ error: null });
+  cookieUser = { id: "a" };
   replace.mockReset();
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -143,6 +146,46 @@ describe("SessionProvider", () => {
     act(() => screen.getByText("recheck").click());
     await waitFor(() => expect(screen.getByText("expired:false")).toBeInTheDocument());
     expect(auth.getUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("coming back to the tab after another account signed in elsewhere starts the switch", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    // Same account in the cookies: nothing happens.
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(screen.getByText("switching:false")).toBeInTheDocument();
+    // A Google or email-link sign-in finished on the server in another tab (no event here).
+    cookieUser = { id: "b" };
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(screen.getByText("switching:true")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledWith("/app");
+  });
+
+  it("recheckSession reports an outage instead of 'signed out'", async () => {
+    let result = "";
+    function Check() {
+      const { recheckSession } = useSession();
+      return <button onClick={() => void recheckSession().then((r) => (result = r))}>check</button>;
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionProvider>
+          <Check />
+        </SessionProvider>
+      </QueryClientProvider>,
+    );
+    for (const [status, expected] of [
+      [503, "error"],
+      [429, "error"],
+      [0, "error"],
+      [undefined, "error"],
+      [400, "signedOut"],
+    ] as const) {
+      auth.getUser.mockResolvedValue({ data: { user: null }, error: { status } });
+      await act(async () => screen.getByText("check").click());
+      await waitFor(() => expect(result).toBe(expected));
+      result = "";
+    }
   });
 
   it("recheckSession leaves the dialog up while there is still no session", async () => {

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { type ReactNode, useState } from "react";
 
+import { AccountSwitchGate } from "@/components/auth/account-switch-gate";
 import { Toaster } from "@/components/ui/sonner";
 import { ApiError } from "@/lib/api/client";
 import { SessionProvider } from "@/lib/session-context";
@@ -31,7 +32,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <QueryClientProvider client={queryClient}>
         <SessionProvider>
-          {children}
+          <AccountSwitchGate>{children}</AccountSwitchGate>
           <Toaster richColors closeButton position="bottom-right" />
         </SessionProvider>
       </QueryClientProvider>

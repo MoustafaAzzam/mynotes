@@ -124,20 +124,20 @@ describe("SessionExpiredDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /signed in in another tab/i }));
     expect(session.recheckSession).toHaveBeenCalledTimes(2);
     // Still no session: say so instead of silently doing nothing.
-    expect(await screen.findByRole("status")).toHaveTextContent(/still signed out/i);
+    expect(await screen.findByText(/still signed out/i)).toBeVisible();
   });
 
   it("says when the recheck couldn't reach the server", async () => {
     session.recheckSession.mockResolvedValue("error");
     render(<SessionExpiredDialog />);
     await userEvent.click(await screen.findByRole("button", { name: /signed in in another tab/i }));
-    expect(await screen.findByRole("status")).toHaveTextContent(/can't reach mynotes/i);
+    expect(await screen.findByText(/can't reach mynotes/i)).toBeVisible();
   });
 
   it("starts fresh each time it opens (no stale feedback)", async () => {
     const { rerender } = render(<SessionExpiredDialog />);
     await userEvent.click(await screen.findByRole("button", { name: /signed in in another tab/i }));
-    expect(await screen.findByRole("status")).toHaveTextContent(/still signed out/i);
+    expect(await screen.findByText(/still signed out/i)).toBeVisible();
     session.sessionExpired = false;
     rerender(<SessionExpiredDialog />);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
@@ -145,19 +145,6 @@ describe("SessionExpiredDialog", () => {
     rerender(<SessionExpiredDialog />);
     await screen.findByRole("alertdialog");
     expect(screen.queryByText(/still signed out/i)).not.toBeInTheDocument();
-  });
-
-  it("covers the page during an account switch with a single Reload", async () => {
-    session.switchingAccount = true;
-    render(<SessionExpiredDialog />);
-    const cover = await screen.findByRole("alertdialog", {
-      name: /a different account signed in/i,
-    });
-    expect(cover).toHaveTextContent(/unsaved changes on it are lost/i);
-    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    await userEvent.click(screen.getByRole("button", { name: /^reload$/i }));
-    expect(session.reloadNow).toHaveBeenCalled();
   });
 
   it("tells the user a Google tab is already open", async () => {

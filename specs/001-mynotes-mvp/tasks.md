@@ -140,7 +140,7 @@ password, sign out; private pages and APIs refuse anonymous users.
 - [X] T052 [US1] Implement the session-expired overlay in `frontend/components/auth/session-expired-dialog.tsx` (ui-states #17: inline re-login without unmounting the page) and wire it to the API client's `sessionExpired` event
 - [X] T053 [US1] Configure auth URLs in `supabase/config.toml` (site URL, redirect allow-list for `/auth/callback` per environment, email templates pointing to `/auth/callback`) and document Google OAuth setup in `README.md`
 - [X] T054 [US1] Enable the `e2e` CI job in `.github/workflows/ci.yml` (local stack + `uvicorn` + `next start`, Playwright)
-- [ ] T055 [US1] US1 review: fresh-context `/code-review` of the US1 diff (Art. III.1, III.4, IV; FR-AUTH-01..08; ui-states #17); report in `docs/reports/review-us1.md`; resolve blocking/major
+- [X] T055 [US1] US1 review: fresh-context `/code-review` of the US1 diff (Art. III.1, III.4, IV; FR-AUTH-01..08; ui-states #17); report in `docs/reports/review-us1.md`; resolve blocking/major
 
 **Checkpoint**: US1 tests green; quickstart US1 rows pass.
 

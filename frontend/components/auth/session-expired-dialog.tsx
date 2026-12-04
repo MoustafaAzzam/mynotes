@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { FormStatus } from "@/components/auth/form-parts";
 import { LoginForm } from "@/components/auth/login-form";
 import {
   AlertDialog,
@@ -26,42 +25,27 @@ import { type RecheckResult, useSession } from "@/lib/session-context";
  *   regains focus or on "I've signed in in another tab";
  * - by signing in in any other tab, picked up the same way.
  *
- * If a *different* account signs in, `SessionProvider` reloads the page and this overlay turns
- * into a permanent cover with a single "Reload" button: the previous account's unsaved work is
- * dropped rather than risk it reaching the new account (T055 review round 3).
+ * If a *different* account signs in, `AccountSwitchGate` replaces the whole page and reloads:
+ * the previous account's unsaved work is dropped rather than risk it reaching the new account
+ * (T055 review round 3).
  */
 export function SessionExpiredDialog() {
-  const { user, sessionExpired, switchingAccount, reloadNow } = useSession();
+  const { user, sessionExpired } = useSession();
+  // A new body per opening, so feedback never carries over, even when the dialog reopens
+  // during the previous close animation (when the old instance is still mounted).
+  const [opening, setOpening] = useState(0);
+  useEffect(() => {
+    if (sessionExpired) setOpening((n) => n + 1);
+  }, [sessionExpired]);
   // Remember the address: the user may already be null when the session is reported expired.
   // Updating a ref during render is idempotent here (same input, same value).
   const lastEmail = useRef("");
   if (user?.email) lastEmail.current = user.email;
 
-  if (switchingAccount) {
-    return (
-      <AlertDialog open>
-        <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>A different account signed in</AlertDialogTitle>
-            <AlertDialogDescription>
-              Someone signed in to another MyNotes account in this browser. To keep each
-              account&apos;s notes private, this page has to reload, and unsaved changes on it are
-              lost.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Button type="button" className="h-11 md:h-10" onClick={reloadNow}>
-            Reload
-          </Button>
-        </AlertDialogContent>
-      </AlertDialog>
-    );
-  }
-
   return (
     <AlertDialog open={sessionExpired}>
       <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
-        {/* Rendered only while open, so its feedback state starts fresh every time. */}
-        <ExpiredContent defaultEmail={lastEmail.current} />
+        <ExpiredContent key={opening} defaultEmail={lastEmail.current} />
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -108,7 +92,12 @@ function ExpiredContent({ defaultEmail }: { defaultEmail: string }) {
         </AlertDialogDescription>
       </AlertDialogHeader>
       <LoginForm onSuccess={clearSessionExpired} defaultEmail={defaultEmail} />
-      {feedback ? <FormStatus>{feedback}</FormStatus> : null}
+      {/* Live region exists before its text changes, so screen readers announce it. */}
+      <div role="status" className="empty:hidden">
+        {feedback ? (
+          <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{feedback}</p>
+        ) : null}
+      </div>
       <Button
         type="button"
         variant="ghost"

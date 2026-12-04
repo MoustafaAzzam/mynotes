@@ -49,6 +49,7 @@ export function GoogleButton({
     // Open the tab inside the click, before any await, so popup blockers allow it.
     const tab = newTab ? window.open("", "_blank") : null;
     if (newTab && !tab) {
+      setTabOpen(false);
       onError(MESSAGES.popupBlocked);
       return;
     }
@@ -75,6 +76,7 @@ export function GoogleButton({
       // Otherwise the browser is already leaving for Google; keep the button disabled.
     } catch {
       tab?.close();
+      setTabOpen(false);
       onError(MESSAGES.googleFailed);
       inFlight.current = false;
       setPending(false);
@@ -97,11 +99,10 @@ export function GoogleButton({
   return (
     <div className="grid gap-1.5">
       {button}
-      {tabOpen ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {MESSAGES.googleTabOpen}
-        </p>
-      ) : null}
+      {/* Live region exists before its text changes, so screen readers announce it. */}
+      <p role="status" className="text-xs text-muted-foreground empty:hidden">
+        {tabOpen ? MESSAGES.googleTabOpen : null}
+      </p>
     </div>
   );
 }
