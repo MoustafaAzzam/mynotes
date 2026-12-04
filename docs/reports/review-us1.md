@@ -47,7 +47,35 @@ The account-switch guard had needed a fix in each round, so this round restructu
 - **Unit**: 112 in total (previously 108). Provider: two exits from a switch, a recheck ignores the rejected token, and reload to `/app`. Dialog: both exit buttons, "still signed out" feedback, one Google flow on a double click, and the blocked pop-up message.
 - **E2E**: 54 passed.
 
-**Note for T064**: the unsaved-changes guard may prompt on `beforeunload` during an account switch. The cover handles a "Stay" answer, so the guard needs no special case.
+**Note for T064**: the unsaved-changes guard may prompt on `beforeunload` during an account switch. After a "Stay" answer, the cover's Reload button tries again.
 
-## Round 3 — re-review of the round 2 fixes
+## Round 3 — re-review of the round 2 fixes: 4 important, 6 nits; resolved by simplifying
+
+All four important findings came from two round 2 additions:
+- **Keeping the page alive after an account switch** (`cancelSwitch`). This leaked the other account's cached data, raced the pending reload, and showed misleading copy.
+- **The rejected-token comparison.** One path bypassed it, the captured token could be the wrong one, and it produced the wrong feedback.
+
+Patching them would add more cases, so both were **removed**:
+
+- **An account switch is one-way.** The page is covered for good, the query cache is cleared at once, and the cover offers a single **Reload**. Its copy says that unsaved changes on the page are lost. There is no path back to the old page, so the previous account's draft can never reach the new account, and a cancelled reload still has an exit. *Owner-visible tradeoff*: if another account signs in in this browser while a draft is unsaved, that draft is lost.
+- **No rejected-token tracking.** Any session the auth server accepts closes the dialog. If the API and the auth server disagree about a token, which would be an ops misconfiguration (for example, JWKS), the dialog reopens on the next request. That is visible and harmless.
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| 1 | important | An auth event bypassed the rejected-token check | Check removed (see above). |
+| 2 | important | Stale "Still signed out" feedback when the dialog reopened | The dialog body (`ExpiredContent`) renders only while open, so its state starts fresh each time. |
+| 3 | important | "Sign out of the other account" raced the pending reload | Option removed. |
+| 4 | important | `cancelSwitch` kept the other account's cached queries | Option removed; `track` also clears the query cache when a switch starts. |
+| 5 | nit | `rejectedToken` was captured asynchronously and could be the wrong token | Removed. |
+| 6 | nit | One feedback message for every recheck failure | `recheckSession` now returns `restored`, `signedOut` or `error`, and each failure has its own copy ("Still signed out…" or "Can't reach MyNotes…"). |
+| 7 | nit | A second Google click cancels the tab that is already open | After the tab opens, a status line says "Google sign-in is open in another tab… Starting again cancels that tab." A reliable lock isn't possible: Google's pages sever the window handle, so `tab.closed` can't be trusted. |
+| 8 | nit | The cover claimed a reload was in progress | The spinner is gone, and the copy says the page has to reload. |
+| 9 | nit | `signOutOther` had no `catch` | Removed along with the option. |
+| 10 | nit | "Session expired" copy appeared after a cancelled switch | Removed along with the option. |
+
+**Tests**:
+- **Unit**: 114 passed. New or changed: the switch clears the cache, Reload can be retried, and the old account can't uncover the page; recheck errors have their own message; no stale feedback when the dialog reopens; the cover has a single Reload; the open-Google-tab note.
+- **E2E**: 54 passed.
+
+## Round 4 — re-review of the round 3 simplification
 See below.

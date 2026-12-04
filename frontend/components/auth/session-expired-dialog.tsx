@@ -1,6 +1,5 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { FormStatus } from "@/components/auth/form-parts";
@@ -14,7 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { MESSAGES } from "@/lib/auth/messages";
-import { useSession } from "@/lib/session-context";
+import { type RecheckResult, useSession } from "@/lib/session-context";
 
 /**
  * "Session expired — sign in to continue" (T052; ui-states #17; research R13).
@@ -27,32 +26,58 @@ import { useSession } from "@/lib/session-context";
  *   regains focus or on "I've signed in in another tab";
  * - by signing in in any other tab, picked up the same way.
  *
- * If a different account signs in, `SessionProvider` reloads the page, and this overlay stays
- * up (as "A different account signed in") until it does, so the previous user's draft can't be
- * saved under the new account. If the reload doesn't happen (e.g. a "leave page?" prompt was
- * answered "Stay"), the overlay offers "Reload now" and "Sign out of the other account"; the
- * latter returns to the sign-in state so the previous account can sign in and save.
+ * If a *different* account signs in, `SessionProvider` reloads the page and this overlay turns
+ * into a permanent cover with a single "Reload" button: the previous account's unsaved work is
+ * dropped rather than risk it reaching the new account (T055 review round 3).
  */
 export function SessionExpiredDialog() {
-  const {
-    user,
-    sessionExpired,
-    switchingAccount,
-    clearSessionExpired,
-    recheckSession,
-    reloadNow,
-    cancelSwitch,
-  } = useSession();
-  const [checking, setChecking] = useState(false);
-  const [stillSignedOut, setStillSignedOut] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const { user, sessionExpired, switchingAccount, reloadNow } = useSession();
   // Remember the address: the user may already be null when the session is reported expired.
   // Updating a ref during render is idempotent here (same input, same value).
   const lastEmail = useRef("");
   if (user?.email) lastEmail.current = user.email;
 
+  if (switchingAccount) {
+    return (
+      <AlertDialog open>
+        <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>A different account signed in</AlertDialogTitle>
+            <AlertDialogDescription>
+              Someone signed in to another MyNotes account in this browser. To keep each
+              account&apos;s notes private, this page has to reload, and unsaved changes on it are
+              lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Button type="button" className="h-11 md:h-10" onClick={reloadNow}>
+            Reload
+          </Button>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+
+  return (
+    <AlertDialog open={sessionExpired}>
+      <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
+        {/* Rendered only while open, so its feedback state starts fresh every time. */}
+        <ExpiredContent defaultEmail={lastEmail.current} />
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+const RECHECK_FEEDBACK: Record<Exclude<RecheckResult, "restored">, string> = {
+  signedOut: MESSAGES.stillSignedOut,
+  error: MESSAGES.network,
+};
+
+function ExpiredContent({ defaultEmail }: { defaultEmail: string }) {
+  const { clearSessionExpired, recheckSession } = useSession();
+  const [checking, setChecking] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!sessionExpired || switchingAccount) return;
     const recheck = () => {
       if (document.visibilityState === "visible") void recheckSession();
     };
@@ -62,81 +87,38 @@ export function SessionExpiredDialog() {
       window.removeEventListener("focus", recheck);
       document.removeEventListener("visibilitychange", recheck);
     };
-  }, [sessionExpired, switchingAccount, recheckSession]);
+  }, [recheckSession]);
 
   async function checkNow() {
     setChecking(true);
-    setStillSignedOut(false);
-    // recheckSession never rejects; false means there is still no usable session.
-    const restored = await recheckSession();
+    setFeedback(null);
+    // recheckSession never rejects.
+    const result = await recheckSession();
     setChecking(false);
-    setStillSignedOut(!restored);
-  }
-
-  async function signOutOther() {
-    setCancelling(true);
-    try {
-      await cancelSwitch();
-    } finally {
-      setCancelling(false);
-    }
-  }
-
-  if (switchingAccount) {
-    return (
-      <AlertDialog open>
-        <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>A different account signed in</AlertDialogTitle>
-            <AlertDialogDescription>
-              MyNotes is reloading for that account. To keep the previous account&apos;s unsaved
-              work instead, sign the other account out and sign in again here.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Loader2 className="mx-auto size-6 animate-spin text-muted-foreground" aria-hidden />
-          <div className="grid gap-2">
-            <Button type="button" className="h-11 md:h-10" onClick={reloadNow}>
-              Reload now
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11 md:h-10"
-              disabled={cancelling}
-              aria-busy={cancelling}
-              onClick={() => void signOutOther()}
-            >
-              Sign out of the other account
-            </Button>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
-    );
+    if (result !== "restored") setFeedback(RECHECK_FEEDBACK[result]);
   }
 
   return (
-    <AlertDialog open={sessionExpired}>
-      <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Session expired — sign in to continue</AlertDialogTitle>
-          <AlertDialogDescription>
-            For your security you were signed out. Sign in again to pick up where you left off.
-            Anything you haven&apos;t saved is still here.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <LoginForm onSuccess={clearSessionExpired} defaultEmail={lastEmail.current} />
-        {stillSignedOut ? <FormStatus>{MESSAGES.stillSignedOut}</FormStatus> : null}
-        <Button
-          type="button"
-          variant="ghost"
-          className="h-11 md:h-9"
-          disabled={checking}
-          aria-busy={checking}
-          onClick={() => void checkNow()}
-        >
-          I&apos;ve signed in in another tab
-        </Button>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Session expired — sign in to continue</AlertDialogTitle>
+        <AlertDialogDescription>
+          For your security you were signed out. Sign in again to pick up where you left off.
+          Anything you haven&apos;t saved is still here.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <LoginForm onSuccess={clearSessionExpired} defaultEmail={defaultEmail} />
+      {feedback ? <FormStatus>{feedback}</FormStatus> : null}
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-11 md:h-9"
+        disabled={checking}
+        aria-busy={checking}
+        onClick={() => void checkNow()}
+      >
+        I&apos;ve signed in in another tab
+      </Button>
+    </>
   );
 }

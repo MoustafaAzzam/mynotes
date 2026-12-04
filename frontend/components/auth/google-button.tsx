@@ -27,6 +27,8 @@ export function GoogleButton({
   // One sign-in at a time: a second call would replace the single PKCE verifier cookie and
   // break the first tab's code exchange.
   const inFlight = useRef(false);
+  /** New-tab mode: a Google tab is open; starting again would cancel it (one PKCE verifier). */
+  const [tabOpen, setTabOpen] = useState(false);
 
   // Back from Google's consent page can restore this page from the bfcache with the button
   // still disabled; re-enable it.
@@ -64,9 +66,11 @@ export function GoogleButton({
       if (tab) {
         tab.opener = null;
         tab.location.href = data.url;
-        // This page stays; allow another attempt (e.g. the user closed that tab).
+        // This page stays; allow another attempt (e.g. the user closed that tab), but say
+        // that it replaces the open one.
         inFlight.current = false;
         setPending(false);
+        setTabOpen(true);
       }
       // Otherwise the browser is already leaving for Google; keep the button disabled.
     } catch {
@@ -77,7 +81,7 @@ export function GoogleButton({
     }
   }
 
-  return (
+  const button = (
     <Button
       type="button"
       variant="outline"
@@ -88,5 +92,16 @@ export function GoogleButton({
     >
       {newTab ? "Continue with Google (new tab)" : "Continue with Google"}
     </Button>
+  );
+  if (!newTab) return button;
+  return (
+    <div className="grid gap-1.5">
+      {button}
+      {tabOpen ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {MESSAGES.googleTabOpen}
+        </p>
+      ) : null}
+    </div>
   );
 }

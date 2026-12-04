@@ -10,12 +10,8 @@ import { SessionProvider, useSession } from "@/lib/session-context";
 
 type Listener = (event: string, session: { user: { id: string } } | null) => void;
 let listener: Listener = () => {};
-let currentToken: string | null = "token-1";
 const auth = {
   getUser: vi.fn(),
-  getSession: vi.fn(async () => ({
-    data: { session: currentToken ? { access_token: currentToken } : null },
-  })),
   signOut: vi.fn(),
   onAuthStateChange: vi.fn((cb: Listener) => {
     listener = cb;
@@ -40,7 +36,6 @@ const originalLocation = window.location;
 beforeEach(() => {
   auth.getUser.mockResolvedValue({ data: { user: { id: "a" } } });
   auth.signOut.mockResolvedValue({ error: null });
-  currentToken = "token-1";
   replace.mockReset();
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -61,7 +56,6 @@ function Probe() {
     clearSessionExpired,
     recheckSession,
     reloadNow,
-    cancelSwitch,
   } = useSession();
   return (
     <>
@@ -72,7 +66,6 @@ function Probe() {
       <button onClick={clearSessionExpired}>clear</button>
       <button onClick={() => void recheckSession()}>recheck</button>
       <button onClick={reloadNow}>reload</button>
-      <button onClick={() => void cancelSwitch()}>cancel-switch</button>
     </>
   );
 }
@@ -129,39 +122,24 @@ describe("SessionProvider", () => {
     expect(replace).toHaveBeenCalledWith("/app/notes/7");
   });
 
-  it("a cancelled switch reload is never a dead end", async () => {
-    renderProvider();
+  it("an account switch drops cached data, and a cancelled reload can be retried", async () => {
+    const { clear } = renderProvider();
     await screen.findByText("user:a");
     act(() => listener("SIGNED_IN", { user: { id: "b" } }));
     expect(screen.getByText("switching:true")).toBeInTheDocument();
-    // E.g. a "leave page?" prompt answered "Stay": the cover offers both ways out.
+    expect(clear).toHaveBeenCalled();
+    // E.g. a "leave page?" prompt answered "Stay": the cover's Reload tries again.
     act(() => screen.getByText("reload").click());
     expect(replace).toHaveBeenCalledTimes(2);
-    await act(async () => screen.getByText("cancel-switch").click());
-    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
-    expect(screen.getByText("switching:false")).toBeInTheDocument();
-    expect(screen.getByText("expired:true")).toBeInTheDocument();
-    // The previous account signs in again and gets its page back, without a reload.
+    // There is no way back to the old page: even the old account can't uncover it.
     act(() => listener("SIGNED_IN", { user: { id: "a" } }));
-    expect(screen.getByText("expired:false")).toBeInTheDocument();
-    expect(replace).toHaveBeenCalledTimes(2);
-  });
-
-  it("recheckSession ignores the token the API already rejected", async () => {
-    renderProvider();
-    await screen.findByText("user:a");
-    act(() => expire());
-    await waitFor(() => expect(auth.getSession).toHaveBeenCalled());
-    await act(async () => screen.getByText("recheck").click());
-    expect(screen.getByText("expired:true")).toBeInTheDocument();
+    expect(screen.getByText("switching:true")).toBeInTheDocument();
   });
 
   it("recheckSession picks up a same-account sign-in from another tab", async () => {
     renderProvider();
     await screen.findByText("user:a");
     act(() => expire());
-    await waitFor(() => expect(auth.getSession).toHaveBeenCalled());
-    currentToken = "token-2";
     act(() => screen.getByText("recheck").click());
     await waitFor(() => expect(screen.getByText("expired:false")).toBeInTheDocument());
     expect(auth.getUser).toHaveBeenCalledTimes(2);

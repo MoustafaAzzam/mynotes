@@ -28,6 +28,8 @@ export const MESSAGES = {
   resetLinkInvalid:
     "That reset link didn't work. Links work once, expire after an hour, and must be opened in the same browser that asked for them. Request a new one below, then open it in this browser.",
   currentPasswordRequired: "For your security, changing your password needs a fresh reset link.",
+  googleTabOpen:
+    "Google sign-in is open in another tab. Finish there, then come back. Starting again cancels that tab.",
   popupBlocked: "Your browser blocked the new tab. Allow pop-ups for MyNotes and try again.",
   stillSignedOut: "Still signed out. Finish signing in in the other tab first.",
   samePassword: "Choose a password different from your current one.",

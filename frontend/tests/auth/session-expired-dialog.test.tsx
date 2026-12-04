@@ -16,7 +16,6 @@ const session = {
   clearSessionExpired: vi.fn(),
   recheckSession: vi.fn(),
   reloadNow: vi.fn(),
-  cancelSwitch: vi.fn(),
 };
 vi.mock("@/lib/session-context", () => ({ useSession: () => session }));
 
@@ -35,9 +34,8 @@ beforeEach(() => {
   session.sessionExpired = true;
   session.switchingAccount = false;
   session.clearSessionExpired.mockReset();
-  session.recheckSession.mockReset().mockResolvedValue(false);
+  session.recheckSession.mockReset().mockResolvedValue("signedOut");
   session.reloadNow.mockReset();
-  session.cancelSwitch.mockReset().mockResolvedValue(undefined);
   auth.signInWithPassword.mockReset();
   router.replace.mockReset();
 });
@@ -129,17 +127,48 @@ describe("SessionExpiredDialog", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(/still signed out/i);
   });
 
-  it("covers the page during an account switch and offers both ways out", async () => {
+  it("says when the recheck couldn't reach the server", async () => {
+    session.recheckSession.mockResolvedValue("error");
+    render(<SessionExpiredDialog />);
+    await userEvent.click(await screen.findByRole("button", { name: /signed in in another tab/i }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/can't reach mynotes/i);
+  });
+
+  it("starts fresh each time it opens (no stale feedback)", async () => {
+    const { rerender } = render(<SessionExpiredDialog />);
+    await userEvent.click(await screen.findByRole("button", { name: /signed in in another tab/i }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/still signed out/i);
+    session.sessionExpired = false;
+    rerender(<SessionExpiredDialog />);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    session.sessionExpired = true;
+    rerender(<SessionExpiredDialog />);
+    await screen.findByRole("alertdialog");
+    expect(screen.queryByText(/still signed out/i)).not.toBeInTheDocument();
+  });
+
+  it("covers the page during an account switch with a single Reload", async () => {
     session.switchingAccount = true;
     render(<SessionExpiredDialog />);
-    expect(
-      await screen.findByRole("alertdialog", { name: /a different account signed in/i }),
-    ).toBeVisible();
+    const cover = await screen.findByRole("alertdialog", {
+      name: /a different account signed in/i,
+    });
+    expect(cover).toHaveTextContent(/unsaved changes on it are lost/i);
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /reload now/i }));
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: /^reload$/i }));
     expect(session.reloadNow).toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: /sign out of the other account/i }));
-    expect(session.cancelSwitch).toHaveBeenCalled();
+  });
+
+  it("tells the user a Google tab is already open", async () => {
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    auth.signInWithOAuth.mockResolvedValue({ data: { url: "https://auth.test/g" }, error: null });
+    render(<SessionExpiredDialog />);
+    await userEvent.click(await screen.findByRole("button", { name: /google.*new tab/i }));
+    expect(await screen.findByText(/open in another tab/i)).toHaveTextContent(
+      /starting again cancels that tab/i,
+    );
   });
 
   it("closes after signing in inline, without navigating", async () => {

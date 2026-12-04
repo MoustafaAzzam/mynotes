@@ -28,31 +28,28 @@ interface SessionContextValue {
   sessionExpired: boolean;
   /**
    * True once another account has signed in without a sign-out in this tab. The page is
-   * reloading and stays covered: nothing on it may be saved under the new account. The cover
-   * offers `reloadNow` and `cancelSwitch` so it can never be a dead end (e.g. if a
-   * "leave page?" prompt cancels the reload).
+   * covered for good and reloads: nothing on it may be saved under, or shown to, the new
+   * account. There is deliberately no way back to the old page (T055 review round 3); the cover
+   * only offers `reloadNow`, so a cancelled reload is never a dead end.
    */
   switchingAccount: boolean;
-  /** Retries the reload for the new account. */
+  /** Reloads for the new account (again, if a "leave page?" prompt cancelled the first one). */
   reloadNow: () => void;
-  /**
-   * Signs the new account out of this browser and goes back to "session expired", so the
-   * previous account can sign in again and save its work.
-   */
-  cancelSwitch: () => Promise<void>;
   /** Closes the session-expired state; ignored while switching accounts. */
   clearSessionExpired: () => void;
   /**
    * Re-reads the session from the shared cookies, e.g. after signing in in another tab (which
    * this tab is not told about when the sign-in finishes on the server in `/auth/callback`).
-   * Closes the session-expired state only for a token other than the one the API rejected.
-   * Resolves to true when it did.
+   * Never rejects.
    */
-  recheckSession: () => Promise<boolean>;
+  recheckSession: () => Promise<RecheckResult>;
   signOut: () => Promise<void>;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
 }
+
+/** `restored`: signed in again; `signedOut`: still no session; `error`: couldn't check. */
+export type RecheckResult = "restored" | "signedOut" | "error";
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -79,30 +76,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** The last account seen in this tab; cleared only by a deliberate sign-out here. */
   const lastUserId = useRef<string | null>(null);
   const switching = useRef(false);
-  /** The access token in use when the API reported the session expired. */
-  const rejectedToken = useRef<string | null>(null);
 
   /**
    * Another account appearing without a sign-out in this tab (re-login as someone else in the
    * session-expired dialog, or a sign-in in another tab) reloads the page: drafts and cached
-   * data of the previous account must never reach the new one. Until the reload commits, the
-   * page stays covered (`switchingAccount`) so nothing can be saved under the new account.
-   * Returns false when switching.
+   * data of the previous account must never reach the new one. The page stays covered
+   * (`switchingAccount`) from then on, so nothing can be saved under the new account, and the
+   * query cache is dropped. Returns false when switching.
    */
-  const track = useCallback((next: User | null): boolean => {
-    if (switching.current) return false;
-    if (next) {
-      if (lastUserId.current && lastUserId.current !== next.id) {
-        switching.current = true;
-        setSwitchingAccount(true);
-        window.location.replace(reloadTarget());
-        return false;
+  const track = useCallback(
+    (next: User | null): boolean => {
+      if (switching.current) return false;
+      if (next) {
+        if (lastUserId.current && lastUserId.current !== next.id) {
+          switching.current = true;
+          setSwitchingAccount(true);
+          queryClient.clear();
+          window.location.replace(reloadTarget());
+          return false;
+        }
+        lastUserId.current = next.id;
       }
-      lastUserId.current = next.id;
-    }
-    setUser(next);
-    return true;
-  }, []);
+      setUser(next);
+      return true;
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -118,12 +117,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (track(session?.user ?? null) && session) setSessionExpired(false);
       },
     );
-    const unsubscribeExpired = getApiClient().onSessionExpired(() => {
-      setSessionExpired(true);
-      void supabase.auth.getSession().then(({ data }) => {
-        rejectedToken.current = data.session?.access_token ?? null;
-      });
-    });
+    const unsubscribeExpired = getApiClient().onSessionExpired(() => setSessionExpired(true));
     return () => {
       active = false;
       sub.subscription.unsubscribe();
@@ -135,33 +129,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!switching.current) setSessionExpired(false);
   }, []);
 
-  const recheckSession = useCallback(async (): Promise<boolean> => {
+  const recheckSession = useCallback(async (): Promise<RecheckResult> => {
     try {
-      const supabase = getSupabaseBrowserClient();
       // getUser() reads the current cookies and validates the token with the auth server.
-      const { data } = await supabase.auth.getUser();
-      if (!data.user || !track(data.user)) return false;
-      const { data: current } = await supabase.auth.getSession();
-      const token = current.session?.access_token ?? null;
-      // The API already refused this exact token; reopening on the next save would loop.
-      if (!token || token === rejectedToken.current) return false;
+      const { data, error } = await getSupabaseBrowserClient().auth.getUser();
+      if (!data.user) return error && error.status === 0 ? "error" : "signedOut";
+      // A different account starts the switch cover instead.
+      if (!track(data.user)) return "signedOut";
       setSessionExpired(false);
-      return true;
+      return "restored";
     } catch {
-      return false;
+      return "error";
     }
   }, [track]);
 
   const reloadNow = useCallback(() => {
     window.location.replace(reloadTarget());
-  }, []);
-
-  const cancelSwitch = useCallback(async () => {
-    // Ends the new account's session in this browser; lastUserId keeps the previous account.
-    await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
-    switching.current = false;
-    setSwitchingAccount(false);
-    setSessionExpired(true);
   }, []);
 
   const signOut = useCallback(async () => {
@@ -180,7 +163,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionExpired,
       switchingAccount,
       reloadNow,
-      cancelSwitch,
       clearSessionExpired,
       recheckSession,
       signOut,
@@ -193,7 +175,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionExpired,
       switchingAccount,
       reloadNow,
-      cancelSwitch,
       clearSessionExpired,
       recheckSession,
       signOut,
