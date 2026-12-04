@@ -22,6 +22,7 @@ import { useCallback, useMemo, useReducer, useRef } from "react";
 import { ApiError } from "@/lib/api/client";
 import { type Note, noteKeys, notesApi } from "@/lib/api/notes";
 import type { NoteColor } from "@/lib/note-colors";
+import { rememberSave, recentSave } from "@/lib/notes/recent-saves";
 import {
   draftFromNote,
   draftsEqual,
@@ -46,6 +47,7 @@ interface State {
   conflict: Note | null;
   deletedElsewhere: boolean;
   savedAt: number | null;
+  createdAt: string | null;
   updatedAt: string | null;
   /** Bumped when the content is replaced from outside the editor (Load latest). */
   contentRevision: number;
@@ -75,7 +77,8 @@ function initialState(note: Note | null): State {
     serverErrors: {},
     conflict: null,
     deletedElsewhere: false,
-    savedAt: null,
+    savedAt: note ? recentSave(note.id) : null,
+    createdAt: note?.created_at ?? null,
     updatedAt: note?.updated_at ?? null,
     contentRevision: 0,
   };
@@ -106,6 +109,7 @@ function reducer(state: State, action: Action): State {
         saving: false,
         error: null,
         savedAt: Date.now(),
+        createdAt: action.note.created_at,
         updatedAt: action.note.updated_at,
       };
     }
@@ -130,6 +134,7 @@ function reducer(state: State, action: Action): State {
         conflict: null,
         error: null,
         savedAt: null,
+        createdAt: state.conflict.created_at,
         updatedAt: state.conflict.updated_at,
         contentRevision: state.contentRevision + 1,
       };
@@ -183,6 +188,7 @@ export interface NoteEditor {
   conflict: Note | null;
   deletedElsewhere: boolean;
   savedAt: number | null;
+  createdAt: string | null;
   updatedAt: string | null;
   contentRevision: number;
   setTitle(title: string): void;
@@ -194,14 +200,7 @@ export interface NoteEditor {
   useMine(): void;
 }
 
-export function useNoteEditor({
-  note = null,
-  onCreated,
-}: {
-  note?: Note | null;
-  /** Called after the first successful save of a new note. */
-  onCreated?: (note: Note) => void;
-} = {}): NoteEditor {
+export function useNoteEditor({ note = null }: { note?: Note | null } = {}): NoteEditor {
   const queryClient = useQueryClient();
   const [state, dispatch] = useReducer(reducer, note, initialState);
   const stateRef = useRef(state);
@@ -247,9 +246,9 @@ export function useNoteEditor({
           ? await notesApi.save(current.noteId, current.version, body)
           : await notesApi.create(body);
       dispatch({ type: "saved", note: saved, sent });
+      rememberSave(saved.id, Date.now());
       queryClient.setQueryData(noteKeys.detail(saved.id), saved);
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
-      if (!current.noteId) onCreated?.(saved);
     } catch (caught) {
       const error = asApiError(caught);
       if (error.kind === "conflict" && current.noteId) {
@@ -268,7 +267,11 @@ export function useNoteEditor({
       } else if (error.kind === "notFound" && current.noteId) {
         dispatch({ type: "deletedElsewhere" });
       } else if (error.kind === "validation") {
-        dispatch({ type: "invalid", errors: fieldErrorsFrom(error) });
+        const errors = fieldErrorsFrom(error);
+        // A rejection that can't be shown next to a field still has to be visible.
+        dispatch(
+          errors.title || errors.content ? { type: "invalid", errors } : { type: "failed", error },
+        );
       } else if (error.kind === "sessionExpired" || error.kind === "accountDeleted") {
         // The session dialog takes over; the draft stays as it was (unsaved).
         dispatch({ type: "interrupted" });
@@ -278,7 +281,7 @@ export function useNoteEditor({
     } finally {
       inFlight.current = false;
     }
-  }, [onCreated, queryClient]);
+  }, [queryClient]);
 
   const edit = useCallback((patch: Partial<NoteDraft>) => dispatch({ type: "edit", patch }), []);
 
@@ -294,6 +297,7 @@ export function useNoteEditor({
     conflict: state.conflict,
     deletedElsewhere: state.deletedElsewhere,
     savedAt: state.savedAt,
+    createdAt: state.createdAt,
     updatedAt: state.updatedAt,
     contentRevision: state.contentRevision,
     setTitle: useCallback((title: string) => edit({ title }), [edit]),

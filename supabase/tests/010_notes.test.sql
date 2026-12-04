@@ -72,7 +72,7 @@ select throws_ok(
   format('insert into app.notes (user_id, title, content, content_text) values (%L, %L, %L, %L)',
          :user_a, 't', jsonb_build_object('type', 'doc', 'pad',
            (select string_agg(md5(i::text), '') from generate_series(1, 70000) i)), 'x'),
-  '23514', null, 'content larger than 1 MB is rejected');
+  '23514', null, 'content larger than the 2 MiB backstop is rejected');
 
 -- ---------- act as user B -------------------------------------------------------------------
 set local role authenticated;

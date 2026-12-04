@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileQuestion } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,16 +38,23 @@ export function NewNoteScreen() {
   return <NoteEditor />;
 }
 
+/** Cached data younger than this (a save just put it there) is used without waiting. */
+const FRESH_MS = 5_000;
+
 export function ExistingNoteScreen({ noteId }: { noteId: string }) {
+  const [mountedAt] = useState(() => Date.now());
   const query = useQuery({
     queryKey: noteKeys.detail(noteId),
     queryFn: ({ signal }) => notesApi.get(noteId, signal),
-    // The editor works on its own draft; never swap the note under it.
-    staleTime: Infinity,
+    // Always fetch the latest when the note is opened: a cached copy may be older than an
+    // edit made on another device (US2 review). Later refetches never reach a mounted editor,
+    // which takes the note only when it mounts.
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
+  const fresh = query.data !== undefined && query.dataUpdatedAt >= mountedAt - FRESH_MS;
 
-  if (query.isPending) return <EditorSkeleton />;
+  if (!fresh && !query.isError) return <EditorSkeleton />;
 
   if (query.isError) {
     const error = query.error;
@@ -80,5 +88,6 @@ export function ExistingNoteScreen({ noteId }: { noteId: string }) {
     );
   }
 
+  if (!fresh || query.data === undefined) return <EditorSkeleton />;
   return <NoteEditor key={noteId} note={query.data} />;
 }

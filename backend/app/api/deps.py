@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.core.config import Settings
 from app.core.db import user_transaction
-from app.core.exceptions import ServiceUnavailable
+from app.core.exceptions import AppError, ServiceUnavailable, ValidationAppError
 from app.core.security import CurrentUserDep
 
 
@@ -43,7 +43,25 @@ async def get_user_tx(
     except DBAPIError as exc:
         if getattr(exc, "connection_invalidated", False):
             raise ServiceUnavailable() from exc
+        mapped = db_error_to_app_error(exc)
+        if mapped is not None:
+            raise mapped from exc
         raise
+
+
+# SQLSTATE class 23 (integrity constraint violation) means the request's data broke a database
+# rule the API should have caught first. It is the client's data, so 422, never a 500
+# (US2 review). The constraint name and values are not echoed.
+_DATA_RULE_SQLSTATES = frozenset({"23502", "23514"})  # not_null_violation, check_violation
+
+
+def db_error_to_app_error(exc: DBAPIError) -> AppError | None:
+    sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    if sqlstate in _DATA_RULE_SQLSTATES:
+        return ValidationAppError(
+            [{"field": "request", "message": "The note breaks a storage rule and can't be saved."}]
+        )
+    return None
 
 
 # scope="function": the transaction commits (or fails with 503) BEFORE the response is sent.

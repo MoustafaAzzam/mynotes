@@ -6,7 +6,7 @@
  */
 import { ArrowLeft, Loader2, Pin } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useEffect, useId } from "react";
 import { toast } from "sonner";
 
 import { ConflictPanel } from "@/components/editor/conflict-panel";
@@ -35,6 +35,8 @@ function saveErrorReason(error: ApiError): string {
       return "Too many requests, try again shortly.";
     case "notFound":
       return "Something this note refers to no longer exists.";
+    case "validation":
+      return "MyNotes didn't accept this note. Check it, then try again.";
     default:
       return "MyNotes is having trouble right now. Try again in a moment. Your changes are still here.";
   }
@@ -48,19 +50,26 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
   const titleError = `${ids}-title-error`;
   const contentError = `${ids}-content-error`;
 
-  // The guard is created after the editor (it needs `isDirty`); `onCreated` reaches it here.
-  const releaseRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  const onCreated = useCallback((created: Note) => {
-    // Give the new note its own address without remounting the editor (the user may have
-    // kept typing while it saved). Next.js syncs its router with native history calls.
-    void releaseRef
-      .current()
-      .then(() => window.history.replaceState(null, "", `/app/notes/${created.id}`));
-  }, []);
-
-  const editor = useNoteEditor({ note, onCreated });
+  const editor = useNoteEditor({ note });
   const guard = useUnsavedChangesGuard(editor.isDirty);
-  releaseRef.current = guard.release;
+
+  // A new note moves to its own address after the first save, once nothing is unsaved (typing
+  // may have continued during the save; until then it stays here, guarded). A real router
+  // navigation keeps Back/Forward correct, and the cancelled flag stops it if this editor has
+  // gone away meanwhile (US2 review). The note is already in the query cache.
+  const isNew = note === null;
+  const { noteId, isDirty } = editor;
+  const { release, router } = guard;
+  useEffect(() => {
+    if (!isNew || !noteId || isDirty) return;
+    let cancelled = false;
+    void release().then(() => {
+      if (!cancelled) router.replace(`/app/notes/${noteId}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isNew, noteId, isDirty, release, router]);
 
   const { save, canSave } = editor;
   useEffect(() => {
@@ -198,9 +207,10 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         )}
       </div>
 
-      {editor.updatedAt && (
+      {editor.createdAt && editor.updatedAt && (
         <p className="text-xs text-muted-foreground">
-          Last saved {new Date(editor.updatedAt).toLocaleString()}
+          Created {new Date(editor.createdAt).toLocaleString()} · Last saved{" "}
+          {new Date(editor.updatedAt).toLocaleString()}
         </p>
       )}
 

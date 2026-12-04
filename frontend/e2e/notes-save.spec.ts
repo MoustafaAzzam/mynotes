@@ -69,6 +69,8 @@ test("US2 save: new note → Saved within 2 s → identical after reload", async
   expect(elapsed).toBeLessThan(SAVE_BUDGET_MS);
   await expect(page).toHaveURL(/\/app\/notes\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(badge(page)).toHaveText(/Saved/);
+  await expect(page.getByText(/^Created .* · Last saved /)).toBeVisible();
 
   await page.reload();
   await expect(page.getByPlaceholder("Title")).toHaveValue("Trip plan مرحبا");
@@ -79,6 +81,12 @@ test("US2 save: new note → Saved within 2 s → identical after reload", async
   await page.getByRole("link", { name: "All notes" }).click();
   await expect(page.getByRole("list", { name: "Notes" }).getByRole("link")).toHaveCount(1);
   await expect(page.getByRole("list", { name: "Notes" })).toContainText("Trip plan مرحبا");
+
+  // Back returns to the saved note, not to an empty new-note editor (US2 review).
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/notes\/[0-9a-f-]{36}$/);
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Trip plan مرحبا");
+  await expect(page.getByRole("heading", { name: "Edit note" })).toBeAttached();
 });
 
 test("an unsaved edit is never shown as saved, and is gone after reload", async ({

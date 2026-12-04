@@ -11,8 +11,11 @@ create table app.notes (
     constraint notes_title_chk
       check (char_length(title) between 1 and 200 and title ~ '[^[:space:]]'),
   content      jsonb not null
+    -- The API enforces the 1 MB limit on compact JSON (richtext.MAX_CONTENT_BYTES) and answers
+    -- 413. This is only a backstop: jsonb's text form adds spaces and its binary form adds
+    -- per-node overhead, so it allows 2 MiB (the request body cap) to never contradict the API.
     constraint notes_content_chk
-      check (jsonb_typeof(content) = 'object' and pg_column_size(content) <= 1048576),
+      check (jsonb_typeof(content) = 'object' and octet_length(content::text) <= 2097152),
   content_text text not null
     -- Not blank: at least one non-whitespace character (tabs and newlines count as blank).
     constraint notes_content_text_chk check (content_text ~ '[^[:space:]]'),
@@ -33,14 +36,16 @@ comment on table app.notes is
   'Rich-text notes. content = Tiptap/ProseMirror JSON (allow-listed by the API); '
   'content_text = server-derived plain text for search and snippets.';
 
--- Keyset list indexes (pinned first, then the chosen sort; `id` breaks ties). One index serves
--- both directions.
+-- Keyset list indexes. Column directions match the default orderings exactly
+-- (`is_pinned desc, <sort> <dir>, id <dir>`), so a LIMIT query reads them in order without a
+-- sort. US3 (T090) must keep `id` in the same direction as the sort column and confirm the
+-- plans with EXPLAIN for the other sort/order combinations.
 create index notes_user_pinned_updated_idx
-  on app.notes (user_id, is_pinned, updated_at desc, id);
+  on app.notes (user_id, is_pinned desc, updated_at desc, id desc);
 create index notes_user_pinned_created_idx
-  on app.notes (user_id, is_pinned, created_at desc, id);
+  on app.notes (user_id, is_pinned desc, created_at desc, id desc);
 create index notes_user_pinned_title_idx
-  on app.notes (user_id, is_pinned, title_sort, id);
+  on app.notes (user_id, is_pinned desc, title_sort, id);
 
 -- Substring search on title and body, any script (research R12).
 create index notes_title_trgm_idx

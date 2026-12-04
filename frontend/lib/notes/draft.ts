@@ -9,6 +9,8 @@ import { EMPTY_DOC, isBlankDoc, isBlankText, plainText } from "@/lib/editor/blan
 import type { NoteColor } from "@/lib/note-colors";
 
 export const TITLE_MAX = 200;
+/** Server cap on document nesting (backend/app/core/richtext.py MAX_DEPTH; doc = level 1). */
+export const MAX_DEPTH = 20;
 const BLANK_LINE = String.fromCharCode(10, 10);
 
 export interface NoteDraft {
@@ -30,6 +32,7 @@ export const FIELD_MESSAGES = {
   titleTooLong: `Title can be at most ${TITLE_MAX} characters`,
   contentRequired: "Content is required",
   contentTooLarge: "This note is too large to save (maximum 1 MB).",
+  contentTooDeep: "Lists or quotes are nested too deeply. Reduce the nesting to save.",
 } as const;
 
 export function emptyDraft(): NoteDraft {
@@ -104,6 +107,11 @@ export function draftsEqual(a: NoteDraft, b: NoteDraft): boolean {
   );
 }
 
+/** Nesting depth, counted as the server does (the doc itself is level 1). */
+export function docDepth(node: JSONContent): number {
+  return 1 + Math.max(0, ...(node.content ?? []).map(docDepth));
+}
+
 /** Client mirror of the server's title/content rules (FR-NOTE-06). */
 export function validateDraft(draft: NoteDraft): FieldErrors {
   const errors: FieldErrors = {};
@@ -112,6 +120,7 @@ export function validateDraft(draft: NoteDraft): FieldErrors {
   // Count code points, as the server does (an emoji is one character, not two).
   else if ([...title].length > TITLE_MAX) errors.title = FIELD_MESSAGES.titleTooLong;
   if (isBlankDoc(draft.content)) errors.content = FIELD_MESSAGES.contentRequired;
+  else if (docDepth(draft.content) > MAX_DEPTH) errors.content = FIELD_MESSAGES.contentTooDeep;
   return errors;
 }
 

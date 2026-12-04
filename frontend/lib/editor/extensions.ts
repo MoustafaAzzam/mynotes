@@ -14,17 +14,22 @@ import StarterKit from "@tiptap/starter-kit";
 
 export const LINK_PROTOCOLS = ["http", "https", "mailto"] as const;
 
-/** Absolute http(s) URLs with a host, and mailto: addresses (mirrors the server check). */
+/**
+ * The server's rule (backend/app/core/richtext.py `is_safe_href`), applied to the raw string
+ * that gets stored: `http(s)://host…` or `mailto:…`, no whitespace or control characters.
+ * `new URL()` is not enough: it accepts `https:example.com`, which the server rejects.
+ */
 export function isAllowedHref(href: string): boolean {
-  if (!href || /[\x00-\x20\x7f]/.test(href)) return false;
-  try {
-    const url = new URL(href);
-    const scheme = url.protocol.replace(/:$/, "");
-    if (!(LINK_PROTOCOLS as readonly string[]).includes(scheme)) return false;
-    return scheme === "mailto" ? url.pathname.length > 0 : url.hostname.length > 0;
-  } catch {
-    return false;
-  }
+  if (!href || href.length > 2048 || /[\x00-\x20\x7f]/.test(href)) return false;
+  const colon = href.indexOf(":");
+  if (colon <= 0) return false;
+  const scheme = href.slice(0, colon).toLowerCase();
+  const rest = href.slice(colon + 1);
+  if (!(LINK_PROTOCOLS as readonly string[]).includes(scheme)) return false;
+  if (scheme === "mailto") return rest.length > 0;
+  if (!rest.startsWith("//")) return false;
+  const host = rest.slice(2).split(/[/?#]/, 1)[0] ?? "";
+  return (host.split("@").pop() ?? "").length > 0;
 }
 
 /**
@@ -124,6 +129,87 @@ export const AutoDirection = Extension.create({
   },
 });
 
+const ORDERED_LIST_TYPES = new Set(["1", "a", "A", "i", "I"]);
+const LANGUAGE_RE = /^[A-Za-z0-9_+#.-]{1,32}$/;
+const LINK_REL = "noopener noreferrer nofollow";
+const MAX_SHORT_TEXT = 200;
+
+function clip(value: unknown): string | null {
+  return typeof value === "string" && value !== ""
+    ? [...value].slice(0, MAX_SHORT_TEXT).join("")
+    : null;
+}
+
+/**
+ * Keeps attribute values inside the server allow-list (US2 review). Pasted HTML can carry
+ * values the schema keeps but the server refuses (`<ol start="-1" type="disc">`, a code
+ * language like `js{1,3}`, a link `class`, an over-long title or alt), which would make the
+ * whole note unsavable. After every change they are normalized to safe values.
+ */
+export const AllowListGuard = Extension.create({
+  name: "allowListGuard",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey("allowListGuard"),
+        appendTransaction(transactions, _oldState, state) {
+          if (!transactions.some((t) => t.docChanged)) return null;
+          const tr = state.tr;
+          state.doc.descendants((node, pos) => {
+            const name = node.type.name;
+            if (name === "orderedList") {
+              const { start, type } = node.attrs as { start: unknown; type: unknown };
+              const okStart =
+                typeof start === "number" &&
+                Number.isInteger(start) &&
+                start >= 0 &&
+                start <= 1_000_000;
+              const okType =
+                type === null || (typeof type === "string" && ORDERED_LIST_TYPES.has(type));
+              if (!okStart || !okType) {
+                tr.setNodeMarkup(pos, undefined, {
+                  ...node.attrs,
+                  start: okStart ? start : 1,
+                  type: okType ? type : null,
+                });
+              }
+            } else if (name === "codeBlock") {
+              const { language } = node.attrs as { language: unknown };
+              if (
+                language !== null &&
+                !(typeof language === "string" && LANGUAGE_RE.test(language))
+              ) {
+                tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: null });
+              }
+            } else if (name === "image") {
+              const { alt } = node.attrs as { alt: unknown };
+              if (typeof alt === "string" && [...alt].length > MAX_SHORT_TEXT) {
+                tr.setNodeMarkup(pos, undefined, { ...node.attrs, alt: clip(alt) });
+              }
+            } else if (node.isText) {
+              for (const mark of node.marks) {
+                if (mark.type.name !== "link") continue;
+                const attrs = mark.attrs as Record<string, unknown>;
+                const safe: Record<string, unknown> = {
+                  ...attrs,
+                  class: null,
+                  title: clip(attrs.title),
+                  target: "_blank",
+                  rel: LINK_REL,
+                };
+                if (Object.keys(safe).some((k) => safe[k] !== attrs[k])) {
+                  tr.addMark(pos, pos + node.nodeSize, mark.type.create(safe));
+                }
+              }
+            }
+          });
+          return tr.docChanged ? tr : null;
+        },
+      }),
+    ];
+  },
+});
+
 export function editorExtensions() {
   return [
     StarterKit.configure({
@@ -142,5 +228,6 @@ export function editorExtensions() {
     ImageNode,
     FileAttachmentNode,
     AutoDirection,
+    AllowListGuard,
   ];
 }
