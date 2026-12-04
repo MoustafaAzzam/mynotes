@@ -40,7 +40,7 @@ export function AccountMenu({ email }: { email: string }) {
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          aria-label="Account menu"
+          aria-label={`Account menu for ${email}`}
           className="h-11 max-w-[60vw] gap-2 px-2 md:h-9"
         >
           <UserRound aria-hidden="true" />

@@ -7,34 +7,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
+import { PASSWORD, signIn, signUpAndVerify } from "./helpers/auth";
 import { uniqueEmail, waitForAuthLink } from "./helpers/mailpit";
-
-const PASSWORD = "password123";
 
 /** The form's own alert. Next.js also renders an always-present `role="alert"` route announcer. */
 function formAlert(page: Page) {
   return page.locator("form").getByRole("alert");
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto("/login");
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-}
-
-async function signUpAndVerify(page: Page, email: string) {
-  await page.goto("/signup");
-  const since = new Date(Date.now() - 1000);
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/auth\/verify\?email=/);
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-
-  // Same browser context: the PKCE verifier cookie set at sign-up is present.
-  await page.goto(await waitForAuthLink(email, since));
-  await expect(page).toHaveURL(/\/app$/);
 }
 
 async function signOut(page: Page) {

@@ -4,27 +4,10 @@
 import { Editor, type JSONContent } from "@tiptap/core";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { ALLOWED_MARKS, ALLOWED_NODES, spikeExtensions } from "@/spikes/tiptap/extensions";
 import { SpikeEditor } from "@/spikes/tiptap/spike-editor";
-
-// jsdom lacks layout APIs that ProseMirror calls while handling selections.
-beforeAll(() => {
-  const rect = { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 };
-  const proto = window.Range.prototype as unknown as Record<string, unknown>;
-  proto.getClientRects = () => ({
-    length: 0,
-    item: () => null,
-    [Symbol.iterator]: [][Symbol.iterator],
-  });
-  proto.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect });
-  document.elementFromPoint = () => null;
-  // jsdom has no ClipboardEvent; ProseMirror's pasteHTML creates one.
-  globalThis.ClipboardEvent ??= class extends Event {
-    clipboardData = null;
-  } as unknown as typeof ClipboardEvent;
-});
 
 let editors: Editor[] = [];
 afterEach(() => {
