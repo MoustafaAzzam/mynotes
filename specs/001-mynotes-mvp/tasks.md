@@ -186,7 +186,7 @@ conflict compare/reapply.
 - [X] T076 [US2] Implement the conflict panel `frontend/components/editor/conflict-panel.tsx` (side-by-side compare of server vs draft; Load latest with confirm; Use my version → rebase to server version → `dirty`; Copy my text) and deleted-elsewhere dialog `frontend/components/editor/deleted-elsewhere-dialog.tsx` (ui-states #9, #10; research R7)
 - [X] T077 [US2] Implement routes `frontend/app/app/notes/new/page.tsx` (unsaved draft; first Save → `POST` → replace URL with `/app/notes/[noteId]`) and `frontend/app/app/notes/[noteId]/page.tsx` (load, "Note not found" for 404)
 - [X] T078 [US2] Implement the basic workspace list in `frontend/app/app/page.tsx` and `frontend/components/notes/note-list.tsx` (loading skeleton, "No notes yet" empty state, New note, timestamps in local time — ui-states #1, #2; FR-NOTE-11)
-- [ ] T079 [US2] US2 review: fresh-context `/code-review` of the US2 diff (Art. I.3–I.4, IV.9, V.4–V.7; FR-NOTE-01..08, -11..14; FR-EDITOR-01..03); report `docs/reports/review-us2.md`; resolve blocking/major
+- [X] T079 [US2] US2 review: fresh-context `/code-review` of the US2 diff (Art. I.3–I.4, IV.9, V.4–V.7; FR-NOTE-01..08, -11..14; FR-EDITOR-01..03); report `docs/reports/review-us2.md`; resolve blocking/major
 
 **Checkpoint**: US1 + US2 = smallest viable product; demo-able.
 

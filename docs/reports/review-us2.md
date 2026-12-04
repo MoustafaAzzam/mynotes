@@ -58,3 +58,10 @@ A fresh-context `/code-review high` of the round-3 fixes (`7ce2ffe..756564b`) fo
 | 2 (nit) | A Back/Forward restore showed the saved note under a "New note" tab | `NewNoteScreen` sets the title when it restores a saved note |
 
 Checks after the fixes: frontend unit 182; typecheck and lint clean; E2E 96/96 with no server errors.
+
+## Round 5 — gate passed
+A fresh-context `/code-review high` of the round-4 fixes (`756564b..0fffc54`) found no blocking or important findings; it confirmed the range fix is correct. Two nits are carried into US3, not fixed here:
+- After a Back/Forward restore, Next.js may re-apply the route's "New note" title after the screen sets its own; this is untested.
+- "Note · MyNotes" is written in two places instead of coming from the layout's title template.
+
+**T079 complete**: five review rounds; every important finding resolved.
