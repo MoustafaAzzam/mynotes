@@ -26,7 +26,9 @@ export async function waitForAuthLink(to: string, since: Date): Promise<string> 
         if (!fresh) return undefined;
         const message = await fetch(`${MAILPIT_URL}/api/v1/message/${fresh.ID}`);
         const { HTML, Text } = (await message.json()) as { HTML: string; Text: string };
-        const match = `${HTML}\n${Text}`.match(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/);
+        const match = `${HTML}\n${Text}`.match(
+          /https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/,
+        );
         link = match?.[0].replaceAll("&amp;", "&");
         return link;
       },

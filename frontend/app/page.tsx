@@ -1,8 +1,13 @@
-export default function Home() {
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-2 p-6">
-      <h1 className="text-2xl font-semibold">MyNotes</h1>
-      <p className="text-muted-foreground">Private personal notes.</p>
-    </main>
-  );
+import { redirect } from "next/navigation";
+
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
+
+/** `/` (T051; research R21): signed in → `/app`, otherwise → `/login`. */
+export default async function Home(): Promise<never> {
+  const {
+    data: { user },
+  } = await createSupabaseServerClient().auth.getUser();
+  redirect(user ? "/app" : "/login");
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import type { Session, User } from "@supabase/supabase-js";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -8,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -36,19 +38,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const queryClient = useQueryClient();
+  /** The last account seen in this tab; cleared only by a deliberate sign-out here. */
+  const lastUserId = useRef<string | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     let active = true;
+
+    /**
+     * Another account appearing without a sign-out in this tab (re-login as someone else in
+     * the session-expired dialog, or a sign-in in another tab) reloads the page: drafts and
+     * cached data of the previous account must never reach the new one. Returns false then.
+     */
+    function track(next: User | null): boolean {
+      if (next) {
+        if (lastUserId.current && lastUserId.current !== next.id) {
+          window.location.replace("/app");
+          return false;
+        }
+        lastUserId.current = next.id;
+      }
+      setUser(next);
+      return true;
+    }
+
     void supabase.auth.getUser().then(({ data }) => {
       if (!active) return;
-      setUser(data.user ?? null);
+      track(data.user ?? null);
       setLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange(
       (_event: string, session: Session | null) => {
-        setUser(session?.user ?? null);
-        if (session) setSessionExpired(false);
+        if (track(session?.user ?? null) && session) setSessionExpired(false);
       },
     );
     const unsubscribeExpired = getApiClient().onSessionExpired(() => setSessionExpired(true));
@@ -61,9 +83,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const clearSessionExpired = useCallback(() => setSessionExpired(false), []);
   const signOut = useCallback(async () => {
-    await getSupabaseBrowserClient().auth.signOut();
+    // FR-AUTH-06: end the session in this browser only ("global" would sign out every device).
+    // The local session cookies are cleared even when the auth server can't be reached.
+    await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
+    lastUserId.current = null;
+    queryClient.clear();
     setUser(null);
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<SessionContextValue>(
     () => ({

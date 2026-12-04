@@ -124,22 +124,22 @@ password, sign out; private pages and APIs refuse anonymous users.
 
 ### Tests for User Story 1 ⚠️ write first, must fail
 
-- [ ] T042 [P] [US1] Playwright journey `frontend/e2e/auth.spec.ts`: signup → `/auth/verify` → verify via Mailpit → login → reload stays signed in → logout → `/app` redirects to `/login`; wrong password shows the generic error; reset-password flow; Google button present (OAuth E2E only if the environment permits — research R21)
-- [ ] T043 [P] [US1] Component tests `frontend/tests/auth/forms.test.tsx`: login/signup/forgot/reset form validation (email format, password ≥ 8), generic error on failed sign-in, disabled submit while pending, accessible labels and error association
-- [ ] T044 [P] [US1] Unit test `frontend/tests/auth/callback.test.ts` for `/auth/callback` (successful code exchange redirects to `next`; invalid/expired code → `/auth/verify?error=…` with "request a new link")
-- [ ] T045 [P] [US1] API test `backend/tests/integration/test_auth_required.py`: every non-health route in `contracts/openapi.yaml` returns 401 `UNAUTHORIZED` without a token (parametrized from the OpenAPI document)
+- [X] T042 [P] [US1] Playwright journey `frontend/e2e/auth.spec.ts`: signup → `/auth/verify` → verify via Mailpit → login → reload stays signed in → logout → `/app` redirects to `/login`; wrong password shows the generic error; reset-password flow; Google button present (OAuth E2E only if the environment permits — research R21)
+- [X] T043 [P] [US1] Component tests `frontend/tests/auth/forms.test.tsx`: login/signup/forgot/reset form validation (email format, password ≥ 8), generic error on failed sign-in, disabled submit while pending, accessible labels and error association
+- [X] T044 [P] [US1] Unit test `frontend/tests/auth/callback.test.ts` for `/auth/callback` (successful code exchange redirects to `next`; invalid/expired code → `/auth/verify?error=…` with "request a new link")
+- [X] T045 [P] [US1] API test `backend/tests/integration/test_auth_required.py`: every non-health route in `contracts/openapi.yaml` returns 401 `UNAUTHORIZED` without a token (parametrized from the OpenAPI document)
 
 ### Implementation for User Story 1
 
-- [ ] T046 [P] [US1] Implement `/login` in `frontend/app/(public)/login/page.tsx` (email/password + "Continue with Google", `next` param, generic error copy)
-- [ ] T047 [P] [US1] Implement `/signup` in `frontend/app/(public)/signup/page.tsx` (email/password, redirect to `/auth/verify`)
-- [ ] T048 [P] [US1] Implement `frontend/app/auth/callback/route.ts` (PKCE `exchangeCodeForSession`, safe `next` redirect allow-list to same-origin `/app/**`)
-- [ ] T049 [P] [US1] Implement `frontend/app/auth/verify/page.tsx` (check-your-email, error state, resend link)
-- [ ] T050 [P] [US1] Implement `frontend/app/auth/forgot-password/page.tsx` and `frontend/app/auth/reset-password/page.tsx`
-- [ ] T051 [US1] Implement `frontend/app/page.tsx` redirect (`/` → `/app` or `/login`) and the protected shell `frontend/app/app/layout.tsx` (header, sign-out, placeholder workspace) — depends on T034
-- [ ] T052 [US1] Implement the session-expired overlay in `frontend/components/auth/session-expired-dialog.tsx` (ui-states #17: inline re-login without unmounting the page) and wire it to the API client's `sessionExpired` event
-- [ ] T053 [US1] Configure auth URLs in `supabase/config.toml` (site URL, redirect allow-list for `/auth/callback` per environment, email templates pointing to `/auth/callback`) and document Google OAuth setup in `README.md`
-- [ ] T054 [US1] Enable the `e2e` CI job in `.github/workflows/ci.yml` (local stack + `uvicorn` + `next start`, Playwright)
+- [X] T046 [P] [US1] Implement `/login` in `frontend/app/(public)/login/page.tsx` (email/password + "Continue with Google", `next` param, generic error copy)
+- [X] T047 [P] [US1] Implement `/signup` in `frontend/app/(public)/signup/page.tsx` (email/password, redirect to `/auth/verify`)
+- [X] T048 [P] [US1] Implement `frontend/app/auth/callback/route.ts` (PKCE `exchangeCodeForSession`, safe `next` redirect allow-list to same-origin `/app/**`)
+- [X] T049 [P] [US1] Implement `frontend/app/auth/verify/page.tsx` (check-your-email, error state, resend link)
+- [X] T050 [P] [US1] Implement `frontend/app/auth/forgot-password/page.tsx` and `frontend/app/auth/reset-password/page.tsx`
+- [X] T051 [US1] Implement `frontend/app/page.tsx` redirect (`/` → `/app` or `/login`) and the protected shell `frontend/app/app/layout.tsx` (header, sign-out, placeholder workspace) — depends on T034
+- [X] T052 [US1] Implement the session-expired overlay in `frontend/components/auth/session-expired-dialog.tsx` (ui-states #17: inline re-login without unmounting the page) and wire it to the API client's `sessionExpired` event
+- [X] T053 [US1] Configure auth URLs in `supabase/config.toml` (site URL, redirect allow-list for `/auth/callback` per environment, email templates pointing to `/auth/callback`) and document Google OAuth setup in `README.md`
+- [X] T054 [US1] Enable the `e2e` CI job in `.github/workflows/ci.yml` (local stack + `uvicorn` + `next start`, Playwright)
 - [ ] T055 [US1] US1 review: fresh-context `/code-review` of the US1 diff (Art. III.1, III.4, IV; FR-AUTH-01..08; ui-states #17); report in `docs/reports/review-us1.md`; resolve blocking/major
 
 **Checkpoint**: US1 tests green; quickstart US1 rows pass.

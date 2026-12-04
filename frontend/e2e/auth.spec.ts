@@ -11,6 +11,11 @@ import { uniqueEmail, waitForAuthLink } from "./helpers/mailpit";
 
 const PASSWORD = "password123";
 
+/** The form's own alert. Next.js also renders an always-present `role="alert"` route announcer. */
+function formAlert(page: Page) {
+  return page.locator("form").getByRole("alert");
+}
+
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(email);
@@ -62,9 +67,9 @@ test("wrong password shows a generic error", async ({ page }, info) => {
   await signOut(page);
 
   await signIn(page, email, "not-the-password");
-  await expect(page.getByRole("alert")).toHaveText(/Incorrect email or password/);
+  await expect(formAlert(page)).toHaveText(/Incorrect email or password/);
   await signIn(page, "nobody-here@test.local", "not-the-password");
-  await expect(page.getByRole("alert")).toHaveText(/Incorrect email or password/);
+  await expect(formAlert(page)).toHaveText(/Incorrect email or password/);
   await expect(page).toHaveURL(/\/login/);
 });
 
@@ -89,7 +94,7 @@ test("US1 reset: forgot password, set a new one, old one stops working", async (
 
   await signOut(page);
   await signIn(page, email, PASSWORD);
-  await expect(page.getByRole("alert")).toHaveText(/Incorrect email or password/);
+  await expect(formAlert(page)).toHaveText(/Incorrect email or password/);
   await signIn(page, email, "newpassword456");
   await expect(page).toHaveURL(/\/app$/);
 });
@@ -97,7 +102,9 @@ test("US1 reset: forgot password, set a new one, old one stops working", async (
 test("an invalid email link explains itself and offers a new one", async ({ page }) => {
   await page.goto("/auth/callback?code=not-a-real-code");
   await expect(page).toHaveURL(/\/auth\/verify\?error=link_invalid/);
-  await expect(page.getByRole("heading", { name: /link is invalid or has expired/i })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /link is invalid or has expired/i }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Resend confirmation email" })).toBeVisible();
 });
 

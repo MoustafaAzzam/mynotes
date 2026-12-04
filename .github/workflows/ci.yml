@@ -84,12 +84,56 @@ jobs:
         working-directory: backend
 
   e2e:
-    name: E2E (Playwright)
-    # Enabled in US1 (T054).
-    if: false
+    name: E2E (Playwright, local stack + API + web)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      # Local stack: Postgres, Auth (with Mailpit for emails), Storage. Throwaway signing key.
+      - run: node scripts/gen-signing-key.mjs --force
+      - run: supabase start
+      - name: Write backend/.env and frontend/.env.local from the local stack
+        run: node scripts/write-local-env.mjs --force
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+        working-directory: backend
+      - name: Start the API
+        working-directory: backend
+        run: nohup uv run uvicorn app.main:app --port 8000 > ../api.log 2>&1 &
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C frontend exec playwright install --with-deps chromium
+      - run: pnpm -C frontend build
+      - name: Start the web app
+        run: nohup pnpm -C frontend start > web.log 2>&1 &
+      - name: Wait for the API and the web app
+        run: |
+          for url in http://localhost:8000/api/v1/health http://localhost:3000/login; do
+            for i in $(seq 1 60); do curl -fsS -o /dev/null "$url" && break; sleep 1; done
+            curl -fsS -o /dev/null "$url"
+          done
+      - run: pnpm -C frontend e2e
+      - name: Upload the Playwright report and server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            api.log
+            web.log
+          retention-days: 7
 
   audit:
     name: Dependency audit

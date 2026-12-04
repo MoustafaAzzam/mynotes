@@ -53,6 +53,47 @@ environment in production.
 | `SERVICE_DATABASE_URL`, `SUPABASE_SECRET_KEY` | cron job only | the web service refuses to start with the secret key |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_API_BASE_URL` | web | public, shipped to the browser |
 
+## Authentication setup
+
+Sign-in uses Supabase Auth with the PKCE flow. Every email link (sign-up confirmation, password
+reset) and Google sign-in comes back to **`/auth/callback`** on the web app. The callback turns
+the one-time code into a session cookie and then opens `/app`, or the reset-password page. A link
+only works in the browser where it was requested, and only once.
+
+**Local.** `supabase/config.jsonc` already allows `http://localhost:3000/auth/callback` and the
+`127.0.0.1` equivalent. Emails are not really sent: open Mailpit at <http://127.0.0.1:54324> to
+read them. After changing `config.jsonc`, run `supabase stop` and then `supabase start`.
+
+**Production (hosted Supabase project).** In the dashboard, open **Authentication → URL
+Configuration** and set:
+
+- **Site URL**: the web app's address, for example `https://mynotes.example.com`.
+- **Redirect URLs**: `https://mynotes.example.com/auth/callback**`. Add one entry per environment,
+  for example a preview deployment. The trailing `**` is needed because the callback carries a
+  `?next=` value.
+
+Keep the default email templates: their `{{ .ConfirmationURL }}` link already returns to
+`/auth/callback`. Also turn on **Confirm email** and set the minimum password length to 8.
+
+### Google sign-in
+
+1. In Google Cloud Console, open **APIs & Services → OAuth consent screen**. Set it up as
+   *External*, with the app name and support email.
+2. Go to **Credentials → Create credentials → OAuth client ID**. Choose the type *Web application*.
+   - **Authorized JavaScript origins**: the web app's address. For local work, use
+     `http://localhost:3000`.
+   - **Authorized redirect URIs**: Supabase's callback, *not* the web app's:
+     `https://<project-ref>.supabase.co/auth/v1/callback`. For local work, use
+     `http://127.0.0.1:54321/auth/v1/callback`.
+3. Copy the client ID and secret.
+   - **Hosted**: open **Authentication → Providers → Google** and paste them there.
+   - **Local**: put them in your shell environment before running `supabase start`, as
+     `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`
+     (`config.jsonc` reads both variables). Never commit them.
+
+Without Google credentials everything else works. Only the Google button fails, at Google's
+side.
+
 ## Database migrations
 
 Migrations are SQL files in `supabase/migrations/`, created with `supabase migration new <name>`.
