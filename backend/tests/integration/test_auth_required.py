@@ -15,7 +15,6 @@ import httpx
 import pytest
 import yaml
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
 
 pytestmark = pytest.mark.integration
 
@@ -39,12 +38,19 @@ OPERATIONS = _contract_operations()
 
 
 def _implemented(app: FastAPI) -> set[tuple[str, str]]:
+    # Read from the app's own OpenAPI document: since FastAPI 0.165 included routers are kept
+    # as lazy `_IncludedRouter` objects, so `app.routes` holds no `APIRoute` for them (an
+    # earlier version of this check therefore skipped every route).
     return {
-        (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods
+        (method.upper(), path)
+        for path, item in app.openapi()["paths"].items()
+        for method in item
+        if method in HTTP_METHODS
     }
+
+
+def test_route_discovery_sees_the_api_routes(api_app: FastAPI) -> None:
+    assert ("GET", "/api/v1/health") in _implemented(api_app)
 
 
 def _concrete(path: str) -> str:

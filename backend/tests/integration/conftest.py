@@ -21,10 +21,12 @@ import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
-from app.core.db import create_engine
+from app.core.db import create_engine, user_transaction
+from app.core.security import limiter
 from app.main import create_app
 
 pytestmark = pytest.mark.integration
@@ -110,3 +112,68 @@ async def api(api_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://api.test") as client:
         yield client
+
+
+# ------------------------------------------------------------------------------------------
+# Notes helpers (US2)
+# ------------------------------------------------------------------------------------------
+
+AuthHeaders = Callable[[uuid.UUID], dict[str, str]]
+
+
+@pytest.fixture
+def auth_headers(mint_token: MintToken) -> AuthHeaders:
+    def _headers(user_id: uuid.UUID) -> dict[str, str]:
+        return {"Authorization": f"Bearer {mint_token(user_id)}"}
+
+    return _headers
+
+
+async def _delete_all_notes(settings: Settings) -> None:
+    eng = create_engine(settings, pool_size=1)
+    try:
+        for user_id in (USER_A, USER_B):
+            async with user_transaction(eng, claims_for(user_id)) as conn:
+                await conn.execute(text("delete from app.notes"))
+    finally:
+        await eng.dispose()
+
+
+@pytest.fixture
+async def clean_notes(local_settings: Settings) -> AsyncIterator[None]:
+    """Start and end with no notes for the seeded users A and B."""
+    await _delete_all_notes(local_settings)
+    yield
+    await _delete_all_notes(local_settings)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits() -> None:
+    # The limiter is process-global (in-memory); each test starts with a full allowance.
+    limiter.enabled = True
+    limiter.reset()
+
+
+def paragraph_doc(*paragraphs: str) -> dict[str, Any]:
+    return {
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": p}]}
+            if p
+            else {"type": "paragraph"}
+            for p in paragraphs
+        ],
+    }
+
+
+def save_body(title: str = "Title", *paragraphs: str, **overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "title": title,
+        "content": paragraph_doc(*(paragraphs or ("Body",))),
+        "is_pinned": False,
+        "color": None,
+        "tag_ids": [],
+        "attachment_ids": [],
+    }
+    body.update(overrides)
+    return body
