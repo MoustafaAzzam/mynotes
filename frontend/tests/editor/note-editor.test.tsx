@@ -23,6 +23,25 @@ vi.mock("@/lib/api/notes", () => ({
     detail: (id: string) => ["notes", "detail", id],
   },
 }));
+const TAG_WORK = {
+  id: "7a000000-0000-4000-8000-000000000001",
+  name: "work",
+  note_count: 0,
+  created_at: "2026-12-01T10:00:00Z",
+};
+const TAG_HOME = {
+  id: "7a000000-0000-4000-8000-000000000002",
+  name: "home",
+  note_count: 0,
+  created_at: "2026-12-01T10:00:00Z",
+};
+const tagsApiMock = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  rename: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("@/lib/api/tags", () => ({ tagsApi: tagsApiMock, tagKeys: { all: ["tags"] } }));
 const router = {
   push: vi.fn(),
   replace: vi.fn(),
@@ -97,6 +116,7 @@ const networkError = () => new ApiError({ kind: "network", status: 0, requestId:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  tagsApiMock.list.mockResolvedValue([TAG_HOME, TAG_WORK]);
   window.history.replaceState(null, "", "/app/notes/new");
 });
 
@@ -445,5 +465,58 @@ describe("deleted elsewhere", () => {
     expect(
       await screen.findByRole("alertdialog", { name: "This note no longer exists." }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("tags (US3)", () => {
+  it("choosing and removing tags edits the draft and is saved only with Save", async () => {
+    api.save.mockImplementation((_id: string, _v: number, body: { tag_ids: string[] }) =>
+      Promise.resolve(
+        makeNote({
+          version: 4,
+          tags: body.tag_ids.map((id) => (id === TAG_WORK.id ? TAG_WORK : TAG_HOME)),
+        }),
+      ),
+    );
+    renderEditor(makeNote());
+    await contentBox();
+    // "saved" when an earlier test saved this note id moments ago (recent-saves hand-off).
+    await waitFor(() => expect(status().getAttribute("data-status")).toMatch(/^(clean|saved)$/));
+
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: "work" }));
+    expect(status()).toHaveTextContent("Unsaved changes");
+    expect(api.save).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole("list", { name: "Note tags" })).getByText("work"),
+    ).toBeInTheDocument();
+
+    // Removing it again returns to the baseline: clean.
+    await userEvent.keyboard("{Escape}"); // close the picker
+    await userEvent.click(screen.getByRole("button", { name: "Remove tag work" }));
+    // "saved" when an earlier test saved this note id moments ago (recent-saves hand-off).
+    await waitFor(() => expect(status().getAttribute("data-status")).toMatch(/^(clean|saved)$/));
+
+    // Clicking the chip outside closed the picker; open it again.
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: "home" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save.mock.calls[0]?.[2]).toMatchObject({ tag_ids: [TAG_HOME.id] });
+    await waitFor(() => expect(status()).toHaveTextContent("Saved"));
+  });
+
+  it("creating a tag from the picker is immediate and adds it to the draft", async () => {
+    const created = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000003", name: "Ideas" };
+    tagsApiMock.create.mockResolvedValue(created);
+    renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "Ideas");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(tagsApiMock.create).toHaveBeenCalledWith("Ideas"));
+    expect(toast.success).toHaveBeenCalledWith("Tag “Ideas” created");
+    expect(status()).toHaveTextContent("Unsaved changes");
+    expect(api.save).not.toHaveBeenCalled();
   });
 });

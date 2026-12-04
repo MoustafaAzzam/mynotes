@@ -181,17 +181,19 @@ use both `using` and `with check` on `user_id = auth.uid()`.
 
 | Index | Serves |
 |---|---|
-| `notes (user_id, is_pinned, updated_at desc, id)` | default list, sort by modified |
-| `notes (user_id, is_pinned, created_at desc, id)` | sort by created |
-| `notes (user_id, is_pinned, title_sort, id)` | sort by title |
+| `notes (user_id, is_pinned desc, updated_at desc, id desc)` | default list, sort by modified |
+| `notes (user_id, is_pinned desc, created_at desc, id desc)` | sort by created |
+| `notes (user_id, is_pinned desc, title_sort, id)` | sort by title |
 | GIN `gin_trgm_ops` on `notes.title` and `notes.content_text` | substring search (R12) |
 | `tags unique (user_id, normalized_name)` | uniqueness + lookup |
 | `note_tags (tag_id, note_id)` | tag filter |
 | `note_attachments (note_id)`, `(user_id, status, expires_at)` | note load, staged-expiry purge |
 | `storage_cleanup_jobs (status, next_attempt_at)` | worker polling |
 
-The keyset indexes serve both directions; no separate asc/desc copies are needed (no redundant
-indexes, database-spec §10).
+The list query reads each pinned group separately (`is_pinned = true`, then `false`), so each
+keyset index is scanned forwards or backwards for either sort direction; no separate asc/desc
+copies are needed (no redundant indexes, database-spec §10). Plans are recorded in
+`docs/reports/T084.md`.
 
 ## Triggers and functions
 

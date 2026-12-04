@@ -4,13 +4,15 @@
  * The note editor screen (T075–T077; frontend-spec §6; ui-states #4–#11).
  * Loaded with `next/dynamic` and `ssr: false` (components/editor/note-screens.tsx).
  */
-import { ArrowLeft, Loader2, Pin } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useId } from "react";
 import { toast } from "sonner";
 
 import { ConflictPanel } from "@/components/editor/conflict-panel";
 import { DeletedElsewhereDialog } from "@/components/editor/deleted-elsewhere-dialog";
+import { NoteMetaBar } from "@/components/editor/note-meta-bar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { SaveStatus } from "@/components/editor/save-status";
 import { DiscardChangesDialog } from "@/components/feedback/discard-changes-dialog";
@@ -19,11 +21,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
+import { tagKeys, tagsApi } from "@/lib/api/tags";
 import { useNoteEditor } from "@/lib/hooks/useNoteEditor";
 import { useUnsavedChangesGuard } from "@/lib/hooks/useUnsavedChangesGuard";
-import { isNoteColor, NOTE_COLORS } from "@/lib/note-colors";
 import { draftText, TITLE_MAX } from "@/lib/notes/draft";
-import { cn } from "@/lib/utils";
 
 export const LIST_HREF = "/app";
 
@@ -41,8 +42,6 @@ function saveErrorReason(error: ApiError): string {
       return "MyNotes is having trouble right now. Try again in a moment. Your changes are still here.";
   }
 }
-
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function NoteEditor({ note = null }: { note?: Note | null }) {
   const ids = useId();
@@ -81,6 +80,14 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
   }, [isNew, noteId, isDirty, confirmOpen, release]);
 
   const { save, canSave } = editor;
+  const tagList = useQuery({
+    queryKey: tagKeys.all,
+    queryFn: ({ signal }) => tagsApi.list(signal),
+  });
+  const tagNames = {
+    ...editor.tagNames,
+    ...Object.fromEntries((tagList.data ?? []).map((t) => [t.id, t.name])),
+  };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
@@ -172,34 +179,15 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-pressed={draft.isPinned}
-          onClick={() => editor.setPinned(!draft.isPinned)}
-          className={cn(draft.isPinned && "bg-accent")}
-        >
-          <Pin className={cn("size-4", draft.isPinned && "fill-current")} aria-hidden="true" />
-          {draft.isPinned ? "Pinned" : "Pin note"}
-        </Button>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Color</span>
-          <select
-            value={draft.color ?? ""}
-            onChange={(e) => editor.setColor(isNoteColor(e.target.value) ? e.target.value : null)}
-            className="h-8 rounded-md border bg-background px-2 text-sm"
-          >
-            <option value="">None</option>
-            {NOTE_COLORS.map((c) => (
-              <option key={c} value={c}>
-                {capitalize(c)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <NoteMetaBar
+        isPinned={draft.isPinned}
+        color={draft.color}
+        tagIds={draft.tagIds}
+        tagNames={tagNames}
+        onPinnedChange={editor.setPinned}
+        onColorChange={editor.setColor}
+        onTagsChange={editor.setTagIds}
+      />
 
       <div className="grid gap-1.5">
         <RichTextEditor
@@ -225,6 +213,7 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
 
       <ConflictPanel
         latest={editor.conflict}
+        tagNames={tagNames}
         mine={draft}
         onLoadLatest={editor.loadLatest}
         onUseMine={editor.useMine}

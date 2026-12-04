@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, Query, Request, Response, status
 from app.api.deps import UserTx
 from app.core.security import LIMIT_READS, LIMIT_WRITES, CurrentUserDep, limiter
 from app.modules.notes import service
+from app.modules.notes.cursor import Order, Sort
 from app.modules.notes.schemas import Note, NoteCreate, NotePage, NoteSave
 
 router = APIRouter(prefix="/notes", tags=["notes"])
@@ -29,9 +30,16 @@ async def list_notes(
     request: Request,
     user: CurrentUserDep,
     tx: UserTx,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    tag_id: uuid.UUID | None = None,
+    sort: Sort = "updated_at",
+    order: Order = "desc",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
 ) -> NotePage:
-    return await service.list_notes(tx, user.id, limit)
+    return await service.list_notes(
+        tx, user.id, sort=sort, order=order, limit=limit, q=q, tag_id=tag_id, cursor=cursor
+    )
 
 
 @router.post(

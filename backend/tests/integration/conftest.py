@@ -135,6 +135,7 @@ async def _delete_all_notes(settings: Settings) -> None:
         for user_id in (USER_A, USER_B):
             async with user_transaction(eng, claims_for(user_id)) as conn:
                 await conn.execute(text("delete from app.notes"))
+                await conn.execute(text("delete from app.tags"))
     finally:
         await eng.dispose()
 

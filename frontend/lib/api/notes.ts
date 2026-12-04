@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Notes API calls (US2; contracts `listNotes`, `getNote`, `createNote`, `saveNote`).
+ * Notes API calls (US2, US3; contracts `listNotes`, `getNote`, `createNote`, `saveNote`).
  * Components and hooks use `notesApi`; tests mock this module.
  */
 import { getApiClient } from "@/lib/api";
@@ -13,19 +13,46 @@ export type NotePage = components["schemas"]["NotePage"];
 export type NoteCreate = components["schemas"]["NoteCreate"];
 export type NoteSave = components["schemas"]["NoteSave"];
 
+export type NoteSort = "updated_at" | "created_at" | "title";
+export type SortOrder = "asc" | "desc";
+
+/** What the list shows (URL query `q`, `tag`, `sort`, `order`; research R21). */
+export interface ListParams {
+  q: string;
+  tagId: string | null;
+  sort: NoteSort;
+  order: SortOrder;
+}
+
+export const DEFAULT_LIST_PARAMS: ListParams = {
+  q: "",
+  tagId: null,
+  sort: "updated_at",
+  order: "desc",
+};
+
 export const noteKeys = {
   all: ["notes"] as const,
+  /** Prefix of every list query: invalidate this after a save. */
   list: () => ["notes", "list"] as const,
+  listOf: (params: ListParams) => ["notes", "list", params] as const,
   detail: (id: string) => ["notes", "detail", id] as const,
 };
 
-/** US2 shows the most recent notes; paging and search arrive with US3 (T090/T093). */
-export const LIST_LIMIT = 100;
+/** Notes per page (FR-LIST-01). */
+export const PAGE_SIZE = 30;
 
 export const notesApi = {
-  async list(signal?: AbortSignal): Promise<NotePage> {
+  async list(params: ListParams, cursor: string | null, signal?: AbortSignal): Promise<NotePage> {
     const res = await getApiClient().get<NotePage>("/api/v1/notes", {
-      query: { limit: LIST_LIMIT },
+      query: {
+        q: params.q.trim() || undefined,
+        tag_id: params.tagId ?? undefined,
+        sort: params.sort,
+        order: params.order,
+        limit: PAGE_SIZE,
+        cursor: cursor ?? undefined,
+      },
       signal,
     });
     return res.data;

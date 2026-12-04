@@ -1,20 +1,26 @@
 "use client";
 
 /**
- * The workspace list (T078; ui-states #1, #2, #18; FR-NOTE-11): pinned first, then most
- * recently saved. Pin and color are display-only here; they change in the editor (R7).
- * Search, sort, tag filter and paging arrive with US3 (T093).
+ * The workspace list (T078, T093; ui-states #1, #2, #3, #18; FR-PIN-01, FR-LIST-01,
+ * FR-NOTE-11). Pinned notes come first, then the chosen sort; pages load as the end of the list
+ * scrolls into view (or with "Load more"). Pin, color and tags are display-only here: they
+ * change in the editor and are saved with it (research R7).
  */
-import { useQuery } from "@tanstack/react-query";
-import { NotebookPen, Pin, Plus } from "lucide-react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef } from "react";
 
+import { ListControls } from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type NoteSummary, noteKeys, notesApi } from "@/lib/api/notes";
+import { tagKeys, tagsApi } from "@/lib/api/tags";
+import { listHref, listParamsOf, readListView } from "@/lib/notes/list-params";
 import { cn } from "@/lib/utils";
 
-const COLOR_DOT: Record<string, string> = {
+export const COLOR_DOT: Record<string, string> = {
   red: "bg-red-500",
   orange: "bg-orange-500",
   yellow: "bg-yellow-400",
@@ -37,7 +43,6 @@ function NewNoteButton() {
 }
 
 function NoteRow({ note }: { note: NoteSummary }) {
-  const updated = new Date(note.updated_at);
   return (
     <li>
       <Link
@@ -66,26 +71,84 @@ function NoteRow({ note }: { note: NoteSummary }) {
         <span className="line-clamp-2 text-sm text-muted-foreground" dir="auto">
           {note.snippet}
         </span>
-        <time dateTime={note.updated_at} className="text-xs text-muted-foreground">
-          {updated.toLocaleString()}
-        </time>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <time dateTime={note.updated_at}>{new Date(note.updated_at).toLocaleString()}</time>
+          {note.tags.length > 0 && (
+            <span className="flex flex-wrap gap-1" aria-label="Tags">
+              {note.tags.map((t) => (
+                <span key={t.id} className="rounded-full bg-muted px-2 py-0.5" dir="auto">
+                  {t.name}
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
       </Link>
     </li>
   );
 }
 
+function Group({ label, notes }: { label: string; notes: NoteSummary[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <section className="grid gap-2" aria-label={label}>
+      <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</h2>
+      <ul aria-label={label === "Pinned" ? "Pinned notes" : "Notes"} className="grid gap-2">
+        {notes.map((note) => (
+          <NoteRow key={note.id} note={note} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function NoteList() {
-  const query = useQuery({
-    queryKey: noteKeys.list(),
-    queryFn: ({ signal }) => notesApi.list(signal),
+  const search = useSearchParams();
+  const searchKey = search.toString();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `searchKey` is the content of `search`
+  const view = useMemo(() => readListView(search), [searchKey]);
+  const params = useMemo(() => listParamsOf(view), [view]);
+
+  const query = useInfiniteQuery({
+    queryKey: noteKeys.listOf(params),
+    queryFn: ({ pageParam, signal }) => notesApi.list(params, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
   });
+  const tags = useQuery({ queryKey: tagKeys.all, queryFn: ({ signal }) => tagsApi.list(signal) });
+  const tagName = view.tagId ? (tags.data?.find((t) => t.id === view.tagId)?.name ?? null) : null;
+
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const pinned = items.filter((n) => n.is_pinned);
+  const others = view.pinnedOnly ? [] : items.filter((n) => !n.is_pinned);
+  // Pinned notes come first, so the pinned view is complete once an unpinned note appears.
+  const reachedUnpinned = items.some((n) => !n.is_pinned);
+  const canLoadMore = query.hasNextPage && !(view.pinnedOnly && reachedUnpinned);
+  const shown = pinned.length + others.length;
+  const filtered = Boolean(params.q || params.tagId || view.pinnedOnly);
+
+  const { fetchNextPage, isFetchingNextPage } = query;
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || !canLoadMore || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canLoadMore, isFetchingNextPage, fetchNextPage]);
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 sm:p-6">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold tracking-tight">Notes</h1>
-        {query.data && query.data.items.length > 0 && <NewNoteButton />}
+        <h1 className="text-xl font-semibold tracking-tight">
+          {view.pinnedOnly ? "Pinned notes" : "Notes"}
+        </h1>
+        {(shown > 0 || filtered) && <NewNoteButton />}
       </div>
+
+      {(shown > 0 || filtered) && <ListControls view={view} tagName={tagName} />}
 
       {query.isPending && (
         <ul aria-busy="true" aria-label="Loading notes" className="grid gap-2">
@@ -97,7 +160,7 @@ export function NoteList() {
         </ul>
       )}
 
-      {query.isError && (
+      {query.isError && shown === 0 && (
         <div role="alert" className="grid justify-items-start gap-2 rounded-md border p-4 text-sm">
           <p className="font-medium">Can&apos;t reach MyNotes</p>
           <p className="text-muted-foreground">Check your connection, then try again.</p>
@@ -107,7 +170,7 @@ export function NoteList() {
         </div>
       )}
 
-      {query.data && query.data.items.length === 0 && (
+      {query.isSuccess && shown === 0 && !filtered && (
         <section className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-center">
           <NotebookPen className="size-10 text-muted-foreground" aria-hidden="true" />
           <h2 className="text-lg font-semibold">No notes yet</h2>
@@ -118,12 +181,46 @@ export function NoteList() {
         </section>
       )}
 
-      {query.data && query.data.items.length > 0 && (
-        <ul aria-label="Notes" className="grid gap-2">
-          {query.data.items.map((note) => (
-            <NoteRow key={note.id} note={note} />
-          ))}
-        </ul>
+      {query.isSuccess && shown === 0 && filtered && (
+        <div role="status" className="flex flex-col items-center gap-3 py-12 text-center">
+          <SearchX className="size-10 text-muted-foreground" aria-hidden="true" />
+          <p className="font-medium" dir="auto">
+            {params.q ? `No notes match “${params.q}”` : "No notes match this filter"}
+          </p>
+          <Button variant="outline" asChild>
+            <Link href={listHref({ sort: view.sort, order: view.order })}>
+              Clear search and filter
+            </Link>
+          </Button>
+        </div>
+      )}
+
+      {shown > 0 && (
+        <div className="grid gap-6">
+          <Group label="Pinned" notes={pinned} />
+          <Group label={pinned.length > 0 ? "Others" : "All notes"} notes={others} />
+        </div>
+      )}
+
+      {canLoadMore && (
+        <div ref={sentinel} className="flex justify-center py-2">
+          <Button
+            variant="outline"
+            onClick={() => void fetchNextPage()}
+            disabled={isFetchingNextPage}
+            aria-busy={isFetchingNextPage}
+          >
+            {isFetchingNextPage ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      )}
+      {query.isError && shown > 0 && (
+        <p role="alert" className="text-center text-sm text-destructive">
+          Couldn&apos;t load more notes.{" "}
+          <button type="button" className="underline" onClick={() => void fetchNextPage()}>
+            Try again
+          </button>
+        </p>
       )}
     </main>
   );

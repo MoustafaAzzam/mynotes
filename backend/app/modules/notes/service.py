@@ -8,6 +8,7 @@ in the request's single `user_tx`. Save is optimistic: it needs the version the 
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from typing import Any
 
@@ -22,8 +23,11 @@ from app.core.exceptions import (
     ValidationAppError,
 )
 from app.core.richtext import ContentTooLarge, validate_doc
+from app.modules.notes import cursor as cursors
 from app.modules.notes import repo
-from app.modules.notes.schemas import Note, NoteCreate, NotePage, NoteSave, NoteSummary
+from app.modules.notes.cursor import Order, Sort
+from app.modules.notes.schemas import Note, NoteCreate, NotePage, NoteSave, NoteSummary, TagRef
+from app.modules.tags import repo as tags_repo
 
 # A strong ETag holding the note version: "3" (an unquoted 3 is accepted too).
 _IF_MATCH_RE = re.compile(r'^\s*"?([1-9][0-9]{0,17})"?\s*$')
@@ -66,10 +70,15 @@ def _values(body: NoteCreate | NoteSave) -> repo.NoteValues:
     )
 
 
-def _check_associations(body: NoteCreate | NoteSave) -> None:
-    # Tags arrive with US3 (T087+) and attachments with US5; until then no id can be owned, so
-    # any id is unknown: 404 without revealing whether it exists for someone else.
-    if body.tag_ids or body.attachment_ids:
+async def _check_associations(
+    conn: AsyncConnection, user_id: uuid.UUID, body: NoteCreate | NoteSave
+) -> None:
+    """404 unless every tag (and attachment) id is the caller's own, revealing nothing about
+    ids that belong to someone else (data-model "Validation rules")."""
+    if await tags_repo.owned_ids(conn, user_id, body.tag_ids) != set(body.tag_ids):
+        raise NotFound()
+    # Attachments arrive with US5; until then no attachment id can be owned.
+    if body.attachment_ids:
         raise NotFound()
 
 
@@ -80,7 +89,7 @@ def _summary_fields(row: Row[Any]) -> dict[str, Any]:
         "snippet": row.snippet,
         "is_pinned": row.is_pinned,
         "color": row.color,
-        "tags": [],
+        "tags": [TagRef(**t) for t in repo.tags_of(row)],
         "attachment_count": 0,
         "version": row.version,
         "created_at": row.created_at,
@@ -92,17 +101,23 @@ def _note(row: Row[Any]) -> Note:
     return Note(**_summary_fields(row), content=repo.content_of(row), attachments=[])
 
 
-async def create_note(conn: AsyncConnection, user_id: uuid.UUID, body: NoteCreate) -> Note:
-    values = _values(body)
-    _check_associations(body)
-    return _note(await repo.insert(conn, user_id, values))
-
-
-async def get_note(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> Note:
+async def _load(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> Note:
     row = await repo.get(conn, user_id, note_id)
     if row is None:
         raise NotFound()
     return _note(row)
+
+
+async def create_note(conn: AsyncConnection, user_id: uuid.UUID, body: NoteCreate) -> Note:
+    values = _values(body)
+    await _check_associations(conn, user_id, body)
+    note_id = await repo.insert(conn, user_id, values)
+    await repo.set_tags(conn, user_id, note_id, body.tag_ids)
+    return await _load(conn, user_id, note_id)
+
+
+async def get_note(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> Note:
+    return await _load(conn, user_id, note_id)
 
 
 async def save_note(
@@ -119,10 +134,11 @@ async def save_note(
     current = await repo.current_version(conn, user_id, note_id)
     if current is None:
         raise NotFound()
-    _check_associations(body)
-    row = await repo.save(conn, user_id, note_id, expected, values)
-    if row is not None:
-        return _note(row)
+    await _check_associations(conn, user_id, body)
+    if await repo.save(conn, user_id, note_id, expected, values):
+        # Same transaction as the note row: pin, color, tags and content commit together.
+        await repo.set_tags(conn, user_id, note_id, body.tag_ids)
+        return await _load(conn, user_id, note_id)
     # Zero rows: someone saved (or deleted) since the client loaded it. Re-select to tell the
     # two apart (R7).
     latest = await repo.current_version(conn, user_id, note_id)
@@ -131,6 +147,37 @@ async def save_note(
     raise NoteVersionConflict(current_version=latest[0], current_updated_at=latest[1])
 
 
-async def list_notes(conn: AsyncConnection, user_id: uuid.UUID, limit: int) -> NotePage:
-    rows = await repo.list_recent(conn, user_id, limit)
-    return NotePage(items=[NoteSummary(**_summary_fields(r)) for r in rows], next_cursor=None)
+async def list_notes(
+    conn: AsyncConnection,
+    user_id: uuid.UUID,
+    *,
+    sort: Sort,
+    order: Order,
+    limit: int,
+    q: str | None,
+    tag_id: uuid.UUID | None,
+    cursor: str | None,
+) -> NotePage:
+    """One page, pinned first, then the chosen sort; `next_cursor` is null on the last page."""
+    query_text = unicodedata.normalize("NFC", q).strip() if q else ""
+    query = repo.ListQuery(
+        sort=sort,
+        order=order,
+        limit=limit,
+        q=query_text or None,
+        tag_id=tag_id,
+        cursor=cursors.decode(cursor, sort, order) if cursor else None,
+    )
+    rows = await repo.list_page(conn, user_id, query)
+    page, more = rows[:limit], len(rows) > limit
+    next_cursor = None
+    if more:
+        last = page[-1]
+        next_cursor = cursors.encode(
+            cursors.Cursor(
+                sort=sort, order=order, pinned=last.is_pinned, key=last.sort_key, id=last.id
+            )
+        )
+    return NotePage(
+        items=[NoteSummary(**_summary_fields(r)) for r in page], next_cursor=next_cursor
+    )

@@ -51,6 +51,13 @@ interface State {
   updatedAt: string | null;
   /** Bumped when the content is replaced from outside the editor (Load latest). */
   contentRevision: number;
+  /** Tag names seen on this note's server versions, so a chip has a name even when the tag
+   * list doesn't (not loaded yet, or the tag was just deleted). */
+  tagNames: Record<string, string>;
+}
+
+function withTagNames(names: Record<string, string>, note: Note): Record<string, string> {
+  return { ...names, ...Object.fromEntries(note.tags.map((t) => [t.id, t.name])) };
 }
 
 type Action =
@@ -81,6 +88,7 @@ function initialState(note: Note | null): State {
     createdAt: note?.created_at ?? null,
     updatedAt: note?.updated_at ?? null,
     contentRevision: 0,
+    tagNames: note ? withTagNames({}, note) : {},
   };
 }
 
@@ -111,6 +119,7 @@ function reducer(state: State, action: Action): State {
         savedAt: Date.now(),
         createdAt: action.note.created_at,
         updatedAt: action.note.updated_at,
+        tagNames: withTagNames(state.tagNames, action.note),
       };
     }
     case "failed":
@@ -120,7 +129,12 @@ function reducer(state: State, action: Action): State {
     case "interrupted":
       return { ...state, saving: false };
     case "conflict":
-      return { ...state, saving: false, conflict: action.latest };
+      return {
+        ...state,
+        saving: false,
+        conflict: action.latest,
+        tagNames: withTagNames(state.tagNames, action.latest),
+      };
     case "deletedElsewhere":
       return { ...state, saving: false, deletedElsewhere: true };
     case "loadLatest": {
@@ -195,6 +209,9 @@ export interface NoteEditor {
   setContent(content: JSONContent): void;
   setPinned(isPinned: boolean): void;
   setColor(color: NoteColor | null): void;
+  setTagIds(tagIds: string[]): void;
+  /** Names of the tags on the last persisted note, by id. */
+  tagNames: Record<string, string>;
   save(): Promise<void>;
   loadLatest(): void;
   useMine(): void;
@@ -317,6 +334,8 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
     setContent: useCallback((content: JSONContent) => edit({ content }), [edit]),
     setPinned: useCallback((isPinned: boolean) => edit({ isPinned }), [edit]),
     setColor: useCallback((color: NoteColor | null) => edit({ color }), [edit]),
+    setTagIds: useCallback((tagIds: string[]) => edit({ tagIds }), [edit]),
+    tagNames: state.tagNames,
     save,
     loadLatest: useCallback(() => dispatch({ type: "loadLatest" }), []),
     useMine: useCallback(() => dispatch({ type: "useMine" }), []),
