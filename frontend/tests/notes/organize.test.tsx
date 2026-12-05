@@ -342,6 +342,47 @@ describe("URL list state", () => {
     expect(api.list).toHaveBeenCalledTimes(1); // still waiting for the 300 ms
   });
 
+  it("a sort change applies the typed text at once: one request, no flash of old results", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
+    await userEvent.type(box, "abc");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "title");
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(api.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: "abc", sort: "title" }),
+      null,
+      expect.anything(),
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    expect(api.list).toHaveBeenCalledTimes(2); // no q="" + sort=title request first
+  });
+
+  it("Safari's IME-confirming Enter (keyCode 229) doesn't search early", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
+    await userEvent.type(box, "nihon");
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Ctrl-click on Clear search and filter (new tab) keeps this tab's search", async () => {
+    api.list.mockImplementation((params: { q: string }) =>
+      Promise.resolve(params.q ? page([]) : page([summary(1)])),
+    );
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "zebra{Enter}");
+    const clear = await screen.findByRole("link", { name: "Clear search and filter" });
+    clear.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.click(clear, { ctrlKey: true });
+    expect(box).toHaveValue("zebra");
+  });
+
   it("two quick order clicks are two toggles", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();

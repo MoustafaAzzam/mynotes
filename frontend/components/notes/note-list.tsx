@@ -10,7 +10,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { ListControls, SEARCH_DEBOUNCE_MS } from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
@@ -119,7 +119,9 @@ export function NoteList() {
     rememberSearch(value);
   };
   const onSubmit = () => setRequestQ(trimPy(text));
-  const clearSearch = () => {
+  // A plain click only: a modifier click opens a new tab and leaves this one alone.
+  const clearSearch = (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     onText("");
     setRequestQ("");
   };

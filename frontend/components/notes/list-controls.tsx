@@ -33,8 +33,11 @@ export function writeListUrl(change: (live: ListView) => Partial<ListView>): voi
   if (window.location.pathname !== "/app") return;
   const live = readListView(new URLSearchParams(window.location.search));
   const next = listHref({ ...live, ...change(live) });
-  if (next !== window.location.pathname + window.location.search) {
+  if (next === window.location.pathname + window.location.search) return;
+  try {
     window.history.replaceState(null, "", next);
+  } catch {
+    // Refused (e.g. Safari's rate limit on rapid clicks): the next change writes again.
   }
 }
 
@@ -50,14 +53,18 @@ export function ListControls({
   /** The search box's text (owned by the list). */
   text: string;
   onText: (text: string) => void;
-  /** Enter: search now, without the 300 ms wait. */
+  /** Search now with the box's text, without the 300 ms wait (Enter, or any control). */
   onSubmit: () => void;
 }) {
   const searchId = useId();
   const sortId = useId();
-  const setSort = (sort: NoteSort) => writeListUrl(() => ({ sort }));
-  const toggleOrder = () =>
-    writeListUrl((live) => ({ order: live.order === "asc" ? "desc" : "asc" }));
+  // Each control also applies the typed text at once, so one request carries both changes.
+  const change = (fn: Parameters<typeof writeListUrl>[0]) => {
+    onSubmit();
+    writeListUrl(fn);
+  };
+  const setSort = (sort: NoteSort) => change(() => ({ sort }));
+  const toggleOrder = () => change((live) => ({ order: live.order === "asc" ? "desc" : "asc" }));
 
   return (
     <div className="grid gap-2">
@@ -79,8 +86,10 @@ export function ListControls({
             placeholder="Search notes"
             onChange={(e) => onText(e.target.value)}
             onKeyDown={(e) => {
-              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese).
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmit();
+              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese); Safari
+              // reports that one as keyCode 229 after compositionend.
+              const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+              if (e.key === "Enter" && !composing) onSubmit();
             }}
             className="ps-8"
           />
@@ -128,7 +137,7 @@ export function ListControls({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => writeListUrl(() => ({ tagId: null, pinnedOnly: false }))}
+            onClick={() => change(() => ({ tagId: null, pinnedOnly: false }))}
           >
             <X className="size-4" aria-hidden="true" />
             Clear filter

@@ -239,6 +239,22 @@ Research R21 is amended.
 - E2E: 120/120. The journeys now check that the search survives opening a note and Back, and
   that a reload keeps the sort but not the search.
 
-## Round 11
+## Round 11: 1 important, 5 nits, 1 pre-existing — simplified design
 
-Pending: a review of the simplified design.
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | The remembered search outlived sign-out, so the next account on the tab saw it | Cleared on sign-out and whenever the session ends | session-context "signing out here…" (fails on round-10 code) |
+| 2 | nit | Sort/order/filter within 300 ms of typing sent the old text first | Every control applies the box text at once | "a sort change applies the typed text at once…" (fails on round-10 code) |
+| 3 | nit | Safari's IME-confirming Enter (keyCode 229) searched early | Check restored | "Safari's IME-confirming Enter…" (fails on round-10 code) |
+| 4 | nit | A refused `replaceState` threw into the click handler | try/catch restored | n/a |
+| 5 | nit | Ctrl/Cmd-click on "Clear search and filter" emptied this tab's search | Plain left clicks only | "a Ctrl-click on Clear search and filter…" |
+| 6 | nit | A tag link clicked in the same frame as a sort change could miss the new sort | Accepted: one-frame window, and the sort is one click away | n/a |
+| 7 | pre-existing | From a note page, sidebar links open the list with the default sort | Deferred to US7 (layout polish) | n/a |
+
+**Results**:
+- Frontend: 208 unit tests passing; lint and typecheck clean.
+- E2E: 120/120.
+
+## Round 12
+
+Pending: a re-review of the round-11 fixes.
