@@ -16,26 +16,11 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type Tag, tagKeys, tagsApi } from "@/lib/api/tags";
 import { tagErrorMessage } from "@/lib/tags/messages";
+import { comparableName, trimName } from "@/lib/tags/names";
 import { cn } from "@/lib/utils";
 
 /** Server cap on tags per note (contract `NoteSave.tag_ids` maxItems). */
 export const NOTE_TAGS_MAX = 50;
-
-/**
- * Close to the server's `normalized_name`: NFC, whitespace collapsed, trimmed, lowercase. Only a
- * hint for showing Create; the server decides (409 is still handled). Lowercasing goes per
- * character because JS lowercases a final Σ by context and Postgres doesn't; U+FEFF is not
- * whitespace on the server.
- */
-/** Trim like the server (Python `strip`): U+FEFF is kept; JS `trim` would remove it. */
-function trimName(name: string): string {
-  return name.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, "");
-}
-
-function comparable(name: string): string {
-  const collapsed = trimName(name.normalize("NFC").replace(/[^\S\uFEFF]+/g, " "));
-  return Array.from(collapsed, (c) => c.toLowerCase()).join("");
-}
 
 export function TagPicker({
   value,
@@ -75,9 +60,9 @@ export function TagPicker({
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
 
-  const needle = comparable(filter);
-  const visible = (tags.data ?? []).filter((t) => comparable(t.name).includes(needle));
-  const exact = (tags.data ?? []).some((t) => comparable(t.name) === needle);
+  const needle = comparableName(filter);
+  const visible = (tags.data ?? []).filter((t) => comparableName(t.name).includes(needle));
+  const exact = (tags.data ?? []).some((t) => comparableName(t.name) === needle);
   const full = value.length >= NOTE_TAGS_MAX;
 
   const onCreate = (event: FormEvent) => {

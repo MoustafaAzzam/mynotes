@@ -10,9 +10,9 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ListControls } from "@/components/notes/list-controls";
+import { ListControls, SEARCH_DEBOUNCE_MS } from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
@@ -108,7 +108,18 @@ export function NoteList() {
   const searchKey = search.toString();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `searchKey` is the content of `search`
   const view = useMemo(() => readListView(search), [searchKey]);
-  const params = useMemo(() => listParamsOf(view), [view]);
+  // The request waits for 300 ms of quiet typing (FR-SEARCH-01); clearing the search is at once.
+  const typedQ = view.q.trim();
+  const [requestQ, setRequestQ] = useState(typedQ);
+  useEffect(() => {
+    if (!typedQ) {
+      setRequestQ("");
+      return;
+    }
+    const timer = window.setTimeout(() => setRequestQ(typedQ), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [typedQ]);
+  const params = useMemo(() => ({ ...listParamsOf(view), q: requestQ }), [view, requestQ]);
 
   const query = useInfiniteQuery({
     queryKey: noteKeys.listOf(params),

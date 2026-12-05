@@ -90,6 +90,7 @@ function renderList() {
 }
 
 function setUrl(href: string) {
+  window.history.pushState(null, "", href);
   url.search = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
   act(() => url.listeners.forEach((l) => l()));
 }
@@ -100,9 +101,12 @@ const lastHref = () => replaceState.mock.lastCall?.[2];
 beforeEach(() => {
   vi.clearAllMocks();
   url.search = "";
+  const real = window.history.replaceState.bind(window.history);
+  real(null, "", "/app");
   replaceState = vi
     .spyOn(window.history, "replaceState")
-    .mockImplementation((_state, _unused, href) => {
+    .mockImplementation((state, unused, href) => {
+      real(state, unused, href); // the address really changes, as in the browser
       url.search = String(href).includes("?") ? String(href).split("?")[1]! : "";
       url.listeners.forEach((l) => l());
     });
@@ -153,7 +157,7 @@ describe("NoteList", () => {
     expect(screen.queryByRole("button", { name: /pin/i })).not.toBeInTheDocument();
   });
 
-  it("searches after 300 ms of quiet, in the URL, and aborts the stale request", async () => {
+  it("the URL follows each key; the request waits 300 ms and the stale one is aborted", async () => {
     const signals: AbortSignal[] = [];
     api.list.mockImplementation((params: { q: string }, _cursor: null, signal: AbortSignal) => {
       signals.push(signal);
@@ -162,31 +166,26 @@ describe("NoteList", () => {
     });
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
 
-    // Typing quickly sends one URL update, at least 300 ms after the last key.
-    let started = performance.now();
+    // The address updates with every key (no delayed write that could cancel a navigation).
     await userEvent.type(box, "mi");
-    let typedAt = performance.now();
-    expect(replaceState).not.toHaveBeenCalled();
-    await waitFor(() => expect(replaceState).toHaveBeenCalledTimes(1));
-    expect(performance.now() - typedAt).toBeGreaterThanOrEqual(250);
+    const typedAt = performance.now();
     expect(lastHref()).toBe("/app?q=mi");
+    expect(api.list).toHaveBeenCalledTimes(1);
+    // One request, at least 300 ms after the last key.
     await waitFor(() =>
-      expect(api.list).toHaveBeenCalledWith(
+      expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ q: "mi" }),
         null,
         expect.anything(),
       ),
     );
-
-    started = performance.now();
-    await userEvent.type(box, "lk");
-    typedAt = performance.now();
-    await waitFor(() => expect(replaceState).toHaveBeenCalledTimes(2));
     expect(performance.now() - typedAt).toBeGreaterThanOrEqual(250);
-    expect(typedAt - started).toBeLessThan(300);
-    expect(lastHref()).toBe("/app?q=milk");
+    expect(api.list).toHaveBeenCalledTimes(2);
 
+    await userEvent.type(box, "lk");
+    expect(lastHref()).toBe("/app?q=milk");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ q: "milk" }),
@@ -194,14 +193,9 @@ describe("NoteList", () => {
         expect.anything(),
       ),
     );
-    expect(api.list).toHaveBeenCalledWith(
-      expect.objectContaining({ q: "mi" }),
-      null,
-      expect.anything(),
-    );
+    expect(api.list).toHaveBeenCalledTimes(3); // not one per key
     // The "mi" request was aborted once the query moved on to "milk".
-    const stale = signals[signals.length - 2];
-    await waitFor(() => expect(stale?.aborted).toBe(true));
+    await waitFor(() => expect(signals[1]?.aborted).toBe(true));
   });
 
   it("changes sort and order through the URL", async () => {
@@ -222,6 +216,7 @@ describe("NoteList", () => {
   });
 
   it("says when nothing matches and offers to clear", async () => {
+    window.history.pushState(null, "", "/app?q=zebra");
     url.search = "q=zebra";
     api.list.mockResolvedValue(page([]));
     renderList();
@@ -235,6 +230,7 @@ describe("NoteList", () => {
   });
 
   it("shows the tag filter by name and keeps it in the list request", async () => {
+    window.history.pushState(null, "", "/app?tag=7a000000-0000-4000-8000-000000000001");
     url.search = "tag=7a000000-0000-4000-8000-000000000001";
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
@@ -319,29 +315,25 @@ describe("NoteList", () => {
     expect(box).toHaveValue("");
   });
 
-  it("following a link cancels a pending search write (it would cancel that navigation)", async () => {
+  it("nothing writes the address later: time passing after typing changes nothing", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    const link = document.body.appendChild(document.createElement("a"));
-    link.href = "/app/notes/1";
-    link.addEventListener("click", (e) => e.preventDefault());
     await userEvent.type(box, "abc");
-    await userEvent.click(link);
+    const writes = replaceState.mock.calls.length;
     await new Promise((r) => setTimeout(r, 450));
-    expect(replaceState).not.toHaveBeenCalled();
-    link.remove();
+    expect(replaceState.mock.calls.length).toBe(writes);
   });
 
-  it("an address change from outside drops a search not written yet", async () => {
+  it("an address change from outside replaces the typed text", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
     await userEvent.type(box, "abc");
-    navigate("/app?view=pinned"); // e.g. the sidebar's Pinned link, within 300 ms
+    navigate("/app?view=pinned"); // e.g. the sidebar's Pinned link
     expect(box).toHaveValue("");
-    await new Promise((r) => setTimeout(r, 450));
-    expect(replaceState).not.toHaveBeenCalled();
+    navigate("/app?q=%20%20"); // whitespace only is no search, and is not rewritten
+    expect(box).toHaveValue("");
   });
 
   it("Try again after a rejected cursor (422) starts the list over", async () => {
@@ -362,6 +354,7 @@ describe("NoteList", () => {
   });
 
   it("a filter tag that no longer exists is named as deleted", async () => {
+    window.history.pushState(null, "", "/app?tag=7a000000-0000-4000-8000-0000000000ff");
     url.search = "tag=7a000000-0000-4000-8000-0000000000ff";
     api.list.mockResolvedValue(page([]));
     renderList();
@@ -369,6 +362,7 @@ describe("NoteList", () => {
   });
 
   it("the pinned view stops at the first unpinned note", async () => {
+    window.history.pushState(null, "", "/app?view=pinned");
     url.search = "view=pinned";
     api.list.mockResolvedValue(page([summary(1, { is_pinned: true }), summary(2)], "c1"));
     renderList();

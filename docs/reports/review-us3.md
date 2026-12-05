@@ -73,6 +73,36 @@ search write could cancel a click on a note. The timer logic was restructured:
 - Frontend: 202 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 (one US1 reset-timing retry).
 
-## Round 4
+## Round 4: 3 important, 1 pre-existing, 3 nits
 
-Pending: a re-review of the round-3 restructure.
+The three important findings were again timing gaps in the delayed search-to-URL write: a link
+click that doesn't navigate, Back/Forward, and comparing against a view not committed yet. Four
+rounds of patching that timer kept opening new cases, so the timer was removed:
+
+- **No delayed URL writes.** The search box writes the address in its own input event, on every
+  key. Writes happen only on `/app` and only when the address would change. Nothing can land
+  later and cancel a navigation, so the click and popstate handling is gone.
+- **The 300 ms debounce moved to the request.** `note-list` waits for 300 ms of quiet before the
+  list query uses the new `q`; clearing the search applies at once. FR-SEARCH-01's debounce is
+  unchanged for the user.
+- **Changes build on the address just written**, not on the rendered `view`, which commits a
+  moment later.
+- **Any other address is authoritative** (Back, Forward, links): the box shows its `q`.
+
+| # | Severity | Finding | Fix |
+|---|----------|---------|-----|
+| 1 | important | The link-click cancel was too broad and could leave unwritten text | No timer to cancel |
+| 2 | important | A timer write after Back/Forward or a code navigation | No timer; writes only inside input events on `/app` |
+| 3 | important | Compared against the old view right after its own write | Builds on `written` |
+| 4 | nit | Whitespace-only `q` in a link caused a self-rewrite | `readListView` treats whitespace-only `q` as none |
+| 5 | nit | JS `\s` differs from Python whitespace (U+001C–U+001F, U+0085) | Shared `lib/tags/names.ts` with a Python-style class (unit tested) |
+| 6 | pre-existing | The sidebar trimmed tag names with JS `trim` | Uses `trimName` |
+| 7 | nit | Doc comments attached to the wrong function | Moved with the helpers to `lib/tags/names.ts` |
+
+**Results**:
+- Frontend: 204 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 passing at the first attempt.
+
+## Round 5
+
+Pending: a re-review of the round-4 redesign.

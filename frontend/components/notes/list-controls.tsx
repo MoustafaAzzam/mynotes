@@ -3,16 +3,16 @@
 /**
  * Search, sort and active-filter controls for the notes list (T093; FR-SEARCH-01, FR-SORT-*;
  * research R21). The state lives in the URL query, so it survives navigation and reloads.
- * Typing updates the URL after 300 ms of quiet, in place (History API); the list query for the
- * previous text is aborted by TanStack Query when its key changes.
+ * Typing updates the URL at once, in place (History API); the list request waits for 300 ms of
+ * quiet, and the request for older text is aborted by TanStack Query when its key changes.
  */
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { NoteSort } from "@/lib/api/notes";
-import { listHref, type ListView, QUERY_MAX } from "@/lib/notes/list-params";
+import { listHref, type ListView, QUERY_MAX, readListView } from "@/lib/notes/list-params";
 
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -23,23 +23,23 @@ const SORT_LABELS: Record<NoteSort, string> = {
 };
 
 /**
- * Replace the list's URL in place. `/app` renders nothing from the query on the server, so a
- * `router.replace` round trip isn't needed: Next.js syncs `useSearchParams` with the History
- * API at once, so the URL never lags behind the controls (US3 review, rounds 1–2).
- *
- * Next.js treats `replaceState` as a navigation that cancels one still loading (Next 15.5
- * action queue), so a write must never land after the user clicked a link (round 3): a click
- * on any link cancels the pending search write, and an unchanged address is never written.
+ * Write the list's URL in place, at once. `/app` renders nothing from its query on the server,
+ * and Next.js syncs `useSearchParams` with the History API, so no `router.replace` round trip
+ * is needed. Writes happen only inside a user's own input event on this page, never from a
+ * timer: Next.js treats `replaceState` as a navigation that cancels one still loading, so a
+ * delayed write could swallow a click or Back (US3 review, rounds 1–4). The 300 ms debounce
+ * applies to the list request instead (note-list.tsx).
  */
 function writeUrl(view: ListView): string {
   const href = listHref(view);
-  if (href !== window.location.pathname + window.location.search) {
+  const here = window.location.pathname + window.location.search;
+  if (window.location.pathname === "/app" && href !== here) {
     window.history.replaceState(null, "", href);
   }
   return href;
 }
 
-/** The `q` the URL would show for this text (blank and over-long text are normalized). */
+/** The `q` the URL shows for this text (blank text is dropped, long text cut at 200). */
 function urlQ(text: string): string {
   return text.trim() ? [...text].slice(0, QUERY_MAX).join("") : "";
 }
@@ -48,58 +48,34 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
   const searchId = useId();
   const sortId = useId();
   const [text, setText] = useState(view.q);
-  // The list address this component last wrote; any other address came from outside.
-  const written = useRef(listHref(view));
-  const timer = useRef<number | undefined>(undefined);
-  const latest = useRef(view);
-  latest.current = view;
-
-  const cancelPending = useCallback(() => {
-    window.clearTimeout(timer.current);
-    timer.current = undefined;
-  }, []);
-
-  // Back/Forward or a link changed the address: it is the truth, including `q`. Drop any
-  // search that hadn't been written yet.
+  // The list address this component last wrote; any other address came from outside (Back,
+  // Forward, a link) and is shown as is.
   const href = listHref(view);
+  const written = useRef(href);
   useEffect(() => {
     if (href !== written.current) {
-      cancelPending();
       written.current = href;
-      setText(latest.current.q);
+      setText(readListView(new URL(href, window.location.origin).searchParams).q);
     }
-  }, [href, cancelPending]);
+  }, [href]);
 
-  // Following any link cancels a pending write, so it can't cancel that navigation.
-  useEffect(() => {
-    const onClick = (event: MouseEvent) => {
-      if ((event.target as Element | null)?.closest?.("a[href]")) cancelPending();
-    };
-    document.addEventListener("click", onClick, true);
-    return () => {
-      document.removeEventListener("click", onClick, true);
-      cancelPending();
-    };
-  }, [cancelPending]);
-
-  // Every control writes the box's current text too, so a pending search is never dropped.
+  // Changes build on the address just written, not on `view`, which updates a moment later.
   const update = (change: Partial<ListView>) => {
-    cancelPending();
-    written.current = writeUrl({ ...latest.current, q: urlQ(text), ...change });
+    const base = readListView(new URL(written.current, window.location.origin).searchParams);
+    written.current = writeUrl({ ...base, ...change });
   };
-
-  useEffect(() => {
-    cancelPending();
-    if (urlQ(text) === latest.current.q) return;
-    timer.current = window.setTimeout(() => {
-      timer.current = undefined;
-      written.current = writeUrl({ ...latest.current, q: urlQ(text) });
-    }, SEARCH_DEBOUNCE_MS);
-    return cancelPending;
-  }, [text, cancelPending]);
-
+  const onSearch = (value: string) => {
+    setText(value);
+    update({ q: urlQ(value) });
+  };
   const setSort = (sort: NoteSort) => update({ sort });
-  const toggleOrder = () => update({ order: view.order === "asc" ? "desc" : "asc" });
+  const toggleOrder = () =>
+    update({
+      order:
+        readListView(new URL(written.current, window.location.origin).searchParams).order === "asc"
+          ? "desc"
+          : "asc",
+    });
 
   return (
     <div className="grid gap-2">
@@ -119,7 +95,7 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
             value={text}
             maxLength={QUERY_MAX}
             placeholder="Search notes"
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => onSearch(e.target.value)}
             className="ps-8"
           />
         </div>

@@ -24,8 +24,9 @@ export function readListView(search: Readable): ListView {
   const sort = search.get("sort");
   const order = search.get("order");
   const tag = search.get("tag");
+  const q = [...(search.get("q") ?? "")].slice(0, QUERY_MAX).join("");
   return {
-    q: [...(search.get("q") ?? "")].slice(0, QUERY_MAX).join(""),
+    q: q.trim() ? q : "", // whitespace only is no search (as listHref writes it)
     tagId: tag && UUID.test(tag) ? tag.toLowerCase() : null,
     sort: SORTS.includes(sort as NoteSort) ? (sort as NoteSort) : DEFAULT_LIST_PARAMS.sort,
     order: ORDERS.includes(order as SortOrder) ? (order as SortOrder) : DEFAULT_LIST_PARAMS.order,
