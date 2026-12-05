@@ -4,7 +4,7 @@
  * tests/editor/note-editor.test.tsx.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -238,6 +238,66 @@ describe("NoteList", () => {
     expect(await screen.findByText("Note 3")).toBeInTheDocument();
     expect(api.list).toHaveBeenLastCalledWith(expect.anything(), "c1", expect.anything());
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("a failed next page is not retried automatically, only with Try again", async () => {
+    const observers: { cb: IntersectionObserverCallback }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          observers.push({ cb });
+          // Like a browser: a new observer reports the visible sentinel at once.
+          queueMicrotask(() =>
+            cb([{ isIntersecting: true } as IntersectionObserverEntry], this as never),
+          );
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    api.list.mockImplementation((_p: unknown, cursor: string | null) =>
+      cursor
+        ? new Promise((_, reject) => setTimeout(() => reject(new Error("503")), 20)) // a real round trip
+        : Promise.resolve(page([summary(1), summary(2)], "c1")),
+    );
+    renderList();
+    await screen.findByText("Note 1");
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(api.list).toHaveBeenCalledTimes(2); // no loop of retries
+    vi.unstubAllGlobals();
+  });
+
+  it("a late URL update from an earlier push doesn't overwrite newer typing", async () => {
+    // router.replace lands only when the test says so (a slow server render).
+    const landings: (() => void)[] = [];
+    const slow = (href: string) => {
+      landings.push(() => {
+        url.search = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
+        url.listeners.forEach((l) => l());
+      });
+    };
+    // "Once" each, so the next tests get the immediate URL update back.
+    router.replace.mockImplementationOnce(slow).mockImplementationOnce(slow);
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "abc");
+    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1));
+    await userEvent.type(box, "d");
+    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(2));
+    act(() => landings[0]!()); // "abc" arrives after "abcd" was typed and pushed
+    expect(box).toHaveValue("abcd");
+    act(() => landings[1]!());
+    expect(box).toHaveValue("abcd");
+  });
+
+  it("a filter tag that no longer exists is named as deleted", async () => {
+    url.search = "tag=7a000000-0000-4000-8000-0000000000ff";
+    api.list.mockResolvedValue(page([]));
+    renderList();
+    expect(await screen.findByText("Tag: deleted tag")).toBeInTheDocument();
   });
 
   it("the pinned view stops at the first unpinned note", async () => {

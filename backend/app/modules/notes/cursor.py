@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass
@@ -24,8 +25,15 @@ Order = Literal["asc", "desc"]
 _VERSION = 1
 
 
+def filter_key(q: str, tag_id: uuid.UUID | None) -> str:
+    """A short fingerprint of the search and tag filter a cursor belongs to."""
+    raw = f"{q}\x00{tag_id or ''}".encode()
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
 @dataclass(frozen=True)
 class Cursor:
+    filter: str
     sort: Sort
     order: Order
     pinned: bool
@@ -37,6 +45,7 @@ def encode(cursor: Cursor) -> str:
     key = cursor.key.isoformat() if isinstance(cursor.key, datetime) else cursor.key
     payload = {
         "v": _VERSION,
+        "f": cursor.filter,
         "s": cursor.sort,
         "o": cursor.order,
         "p": cursor.pinned,
@@ -53,14 +62,15 @@ def _invalid() -> ValidationAppError:
     )
 
 
-def decode(value: str, sort: Sort, order: Order) -> Cursor:
-    """The cursor, or 422 when it is malformed or was made for another sort or order."""
+def decode(value: str, sort: Sort, order: Order, filter: str) -> Cursor:
+    """The cursor, or 422 when it is malformed or was made for another sort, order, search or
+    tag filter (continuing from a position under another filter would skip results)."""
     try:
         padded = value + "=" * (-len(value) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
         if not isinstance(payload, dict) or payload.get("v") != _VERSION:
             raise _invalid()
-        if payload["s"] != sort or payload["o"] != order:
+        if payload["s"] != sort or payload["o"] != order or payload["f"] != filter:
             raise _invalid()
         pinned = payload["p"]
         raw_key = payload["k"]
@@ -69,7 +79,14 @@ def decode(value: str, sort: Sort, order: Order) -> Cursor:
         key: datetime | str = raw_key if sort == "title" else datetime.fromisoformat(raw_key)
         if isinstance(key, datetime) and key.tzinfo is None:
             raise _invalid()
-        return Cursor(sort=sort, order=order, pinned=pinned, key=key, id=uuid.UUID(payload["i"]))
+        return Cursor(
+            filter=filter,
+            sort=sort,
+            order=order,
+            pinned=pinned,
+            key=key,
+            id=uuid.UUID(payload["i"]),
+        )
     except ValidationAppError:
         raise
     except (ValueError, KeyError, TypeError, UnicodeError, binascii.Error):

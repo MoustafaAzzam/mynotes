@@ -29,10 +29,20 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
   const sortId = useId();
   const [text, setText] = useState(view.q);
   const lastPushed = useRef(view.q);
+  // Values pushed to the URL that it hasn't shown yet. Each `router.replace` waits for a server
+  // render, so the URL can lag behind the box by more than one push (US3 review).
+  const inFlight = useRef<string[]>([]);
 
-  // Back/Forward or a link changed `q`: show it, unless it is what we just pushed.
+  // Back/Forward or a link changed `q`: show it. One of our own pushes arriving late is not a
+  // change: it must not overwrite what was typed since.
   useEffect(() => {
+    const ours = inFlight.current.indexOf(view.q);
+    if (ours >= 0) {
+      inFlight.current = inFlight.current.slice(ours + 1);
+      return;
+    }
     if (view.q !== lastPushed.current) {
+      inFlight.current = [];
       lastPushed.current = view.q;
       setText(view.q);
     }
@@ -42,6 +52,7 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
     if (text === lastPushed.current) return;
     const timer = window.setTimeout(() => {
       lastPushed.current = text;
+      inFlight.current.push(text);
       router.replace(listHref({ ...view, q: text }), { scroll: false });
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
@@ -112,7 +123,7 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
           {view.pinnedOnly && <span className="font-medium">Pinned notes</span>}
           {view.tagId && (
             <span className="font-medium" dir="auto">
-              Tag: {tagName ?? "…"}
+              Tag: {tagName === null ? "…" : tagName || "deleted tag"}
             </span>
           )}
           <Button

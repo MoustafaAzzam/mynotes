@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import type { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
-import { useNoteEditor } from "@/lib/hooks/useNoteEditor";
+import { isMissingTag, useNoteEditor } from "@/lib/hooks/useNoteEditor";
 import { useUnsavedChangesGuard } from "@/lib/hooks/useUnsavedChangesGuard";
 import { draftText, TITLE_MAX } from "@/lib/notes/draft";
 
@@ -35,7 +35,9 @@ function saveErrorReason(error: ApiError): string {
     case "rateLimited":
       return "Too many requests, try again shortly.";
     case "notFound":
-      return "Something this note refers to no longer exists.";
+      return isMissingTag(error)
+        ? "A tag on this note was deleted. Remove it from the note, then save again."
+        : "Something this note refers to no longer exists.";
     case "validation":
       return "MyNotes didn't accept this note. Check it, then try again.";
     default:

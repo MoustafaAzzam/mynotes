@@ -519,4 +519,52 @@ describe("tags (US3)", () => {
     expect(status()).toHaveTextContent("Unsaved changes");
     expect(api.save).not.toHaveBeenCalled();
   });
+  it("a tag deleted elsewhere is marked, and its 404 is not 'note deleted' (US3 review)", async () => {
+    const gone = { id: "7a000000-0000-4000-8000-0000000000ff", name: "old" };
+    api.save.mockRejectedValue(
+      new ApiError({
+        kind: "notFound",
+        status: 404,
+        code: "NOT_FOUND",
+        details: { field: "tag_ids" },
+      }),
+    );
+    renderEditor(makeNote({ tags: [gone] }));
+    expect(
+      await screen.findByRole("button", { name: "Remove tag old (deleted)" }),
+    ).toBeInTheDocument();
+    await userEvent.type(title(), "!");
+    await userEvent.click(saveButton());
+    expect(await screen.findByText(/A tag on this note was deleted/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("alertdialog", { name: "This note no longer exists." }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("the picker matches names like the server and won't create past 50 tags", async () => {
+    const multi = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000009", name: "Work Items" };
+    tagsApiMock.list.mockResolvedValue([TAG_HOME, TAG_WORK, multi]);
+    const { unmount } = renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    const box = await screen.findByLabelText("Find or create a tag");
+    // "work   items" is the same name to the server: no Create, so no 409.
+    await userEvent.type(box, "work   items");
+    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+    await userEvent.clear(box);
+    await userEvent.type(box, "new one");
+    expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
+    unmount();
+
+    // A note with 50 tags can't take another: Create would make a tag it can't attach.
+    const fifty = Array.from({ length: 50 }, (_, i) => ({
+      id: `7a000000-0000-4000-8000-${String(100 + i).padStart(12, "0")}`,
+      name: `t${i}`,
+    }));
+    tagsApiMock.list.mockResolvedValue(fifty.map((t) => ({ ...TAG_WORK, ...t })));
+    renderEditor(makeNote({ tags: fifty }));
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "another");
+    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+    expect(screen.getByText("A note can have at most 50 tags.")).toBeInTheDocument();
+  });
 });

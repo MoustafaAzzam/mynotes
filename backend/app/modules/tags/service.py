@@ -25,6 +25,7 @@ async def list_tags(conn: AsyncConnection, user_id: uuid.UUID) -> TagList:
 
 
 async def create_tag(conn: AsyncConnection, user_id: uuid.UUID, body: TagWrite) -> Tag:
+    await repo.lock_for_create(conn, user_id)
     if await repo.count(conn, user_id) >= TAGS_PER_USER_MAX:
         raise ValidationAppError(
             [{"field": "name", "message": f"You can have at most {TAGS_PER_USER_MAX} tags."}]

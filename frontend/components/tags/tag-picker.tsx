@@ -21,6 +21,11 @@ import { cn } from "@/lib/utils";
 /** Server cap on tags per note (contract `NoteSave.tag_ids` maxItems). */
 export const NOTE_TAGS_MAX = 50;
 
+/** Compare names the way the server does: NFC, whitespace collapsed, trimmed, lowercase. */
+function comparable(name: string): string {
+  return name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
 export function TagPicker({
   value,
   names,
@@ -38,6 +43,8 @@ export function TagPicker({
   const tags = useQuery({ queryKey: tagKeys.all, queryFn: ({ signal }) => tagsApi.list(signal) });
   const byId = new Map<string, Tag>((tags.data ?? []).map((t) => [t.id, t]));
   const nameOf = (id: string) => byId.get(id)?.name ?? names[id] ?? "Unknown tag";
+  // A tag on the draft that no longer exists (deleted in the sidebar or another tab).
+  const isGone = (id: string) => tags.isSuccess && !byId.has(id);
 
   const create = useMutation({
     mutationFn: (name: string) => tagsApi.create(name),
@@ -53,15 +60,15 @@ export function TagPicker({
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
 
-  const needle = filter.trim().toLowerCase();
-  const visible = (tags.data ?? []).filter((t) => t.name.toLowerCase().includes(needle));
-  const exact = (tags.data ?? []).some((t) => t.name.toLowerCase() === needle);
+  const needle = comparable(filter);
+  const visible = (tags.data ?? []).filter((t) => comparable(t.name).includes(needle));
+  const exact = (tags.data ?? []).some((t) => comparable(t.name) === needle);
   const full = value.length >= NOTE_TAGS_MAX;
 
   const onCreate = (event: FormEvent) => {
     event.preventDefault();
     const name = filter.trim();
-    if (name && !exact) create.mutate(name);
+    if (name && !exact && !full) create.mutate(name);
   };
 
   return (
@@ -70,13 +77,17 @@ export function TagPicker({
         {value.map((id) => (
           <li
             key={id}
-            className="flex items-center gap-1 rounded-full bg-muted py-0.5 pe-1 ps-2.5 text-sm"
+            className={cn(
+              "flex items-center gap-1 rounded-full bg-muted py-0.5 pe-1 ps-2.5 text-sm",
+              isGone(id) && "bg-destructive/10 text-destructive line-through",
+            )}
           >
             <span dir="auto">{nameOf(id)}</span>
+            {isGone(id) && <span className="sr-only">(deleted)</span>}
             <button
               type="button"
               onClick={() => toggle(id)}
-              aria-label={`Remove tag ${nameOf(id)}`}
+              aria-label={`Remove tag ${nameOf(id)}${isGone(id) ? " (deleted)" : ""}`}
               className="rounded-full p-0.5 hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="size-3.5" aria-hidden="true" />
@@ -105,7 +116,7 @@ export function TagPicker({
               onChange={(e) => setFilter(e.target.value)}
               className="h-8"
             />
-            {needle && !exact && (
+            {needle && !exact && !full && (
               <Button type="submit" size="sm" disabled={create.isPending}>
                 <Plus className="size-4" aria-hidden="true" />
                 Create

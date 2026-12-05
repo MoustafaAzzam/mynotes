@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.core.config import Settings
 from app.core.db import user_transaction
+from app.core.db_errors import sqlstate_of
 from app.core.exceptions import AppError, NotFound, ServiceUnavailable, ValidationAppError
 from app.core.logging import get_logger
 from app.core.security import CurrentUserDep
@@ -60,7 +61,7 @@ _MAPPED_SQLSTATES = _DATA_RULE_SQLSTATES | {"23503"}
 
 
 def db_error_to_app_error(exc: DBAPIError) -> AppError | None:
-    sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    sqlstate = sqlstate_of(exc)
     if sqlstate in _MAPPED_SQLSTATES:
         # Mapped errors are answered as the client's fault, but each one may hide an API bug
         # (a rule the API should have caught first), so it is logged, without values.

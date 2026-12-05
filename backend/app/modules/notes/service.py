@@ -64,7 +64,9 @@ def _values(body: NoteCreate | NoteSave) -> repo.NoteValues:
     return repo.NoteValues(
         title=body.title,
         content=body.content,
-        content_text=result.text,
+        # NFC like the title and the search query, so text pasted in decomposed form (e.g. from
+        # macOS) is still found (US3 review).
+        content_text=unicodedata.normalize("NFC", result.text),
         color=body.color,
         is_pinned=body.is_pinned,
     )
@@ -76,7 +78,12 @@ async def _check_associations(
     """404 unless every tag (and attachment) id is the caller's own, revealing nothing about
     ids that belong to someone else (data-model "Validation rules")."""
     if await tags_repo.owned_ids(conn, user_id, body.tag_ids) != set(body.tag_ids):
-        raise NotFound()
+        # Same 404 for someone else's tag and a deleted one (no existence leak). `details.field`
+        # tells the editor it is a tag, not the note, that is gone (US3 review).
+        raise NotFound(
+            "A tag on this note no longer exists. Remove it, then save again.",
+            details={"field": "tag_ids"},
+        )
     # Attachments arrive with US5; until then no attachment id can be owned.
     if body.attachment_ids:
         raise NotFound()
@@ -160,13 +167,14 @@ async def list_notes(
 ) -> NotePage:
     """One page, pinned first, then the chosen sort; `next_cursor` is null on the last page."""
     query_text = unicodedata.normalize("NFC", q).strip() if q else ""
+    filter_key = cursors.filter_key(query_text, tag_id)
     query = repo.ListQuery(
         sort=sort,
         order=order,
         limit=limit,
         q=query_text or None,
         tag_id=tag_id,
-        cursor=cursors.decode(cursor, sort, order) if cursor else None,
+        cursor=cursors.decode(cursor, sort, order, filter_key) if cursor else None,
     )
     rows = await repo.list_page(conn, user_id, query)
     page, more = rows[:limit], len(rows) > limit
@@ -175,7 +183,12 @@ async def list_notes(
         last = page[-1]
         next_cursor = cursors.encode(
             cursors.Cursor(
-                sort=sort, order=order, pinned=last.is_pinned, key=last.sort_key, id=last.id
+                filter=filter_key,
+                sort=sort,
+                order=order,
+                pinned=last.is_pinned,
+                key=last.sort_key,
+                id=last.id,
             )
         )
     return NotePage(

@@ -155,3 +155,21 @@ async def test_unknown_tag_is_404(api: httpx.AsyncClient, auth_headers: AuthHead
 async def test_tags_need_a_session(api: httpx.AsyncClient) -> None:
     assert (await api.get(TAGS)).status_code == 401
     assert (await api.post(TAGS, json={"name": "x"})).status_code == 401
+
+
+async def test_concurrent_creates_never_pass_the_cap(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count check and insert are serialized per user (US3 review): parallel creates at the
+    cap can't both succeed."""
+    import asyncio
+
+    from app.modules.tags import service
+
+    monkeypatch.setattr(service, "TAGS_PER_USER_MAX", 3)
+    a = auth_headers(USER_A)
+    results = await asyncio.gather(
+        *(api.post(TAGS, json={"name": f"t{i}"}, headers=a) for i in range(8))
+    )
+    assert sorted(r.status_code for r in results) == [201] * 3 + [422] * 5
+    assert len((await api.get(TAGS, headers=a)).json()["items"]) == 3

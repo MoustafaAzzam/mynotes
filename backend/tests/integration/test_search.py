@@ -122,6 +122,17 @@ async def test_search_combines_with_pinned_first_and_paging(
     assert {n["id"] for n in first["items"] + rest["items"]} == set(ids)
 
 
+async def test_body_text_in_decomposed_form_is_found(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders
+) -> None:
+    """Text pasted in NFD (e + combining acute) matches an NFC query, as titles do (US3 review)."""
+    a = auth_headers(USER_A)
+    nfd = "cafe" + chr(0x301)
+    found = await note(api, a, "Menu", f"the {nfd} on the corner")
+    assert await search(api, a, "caf" + chr(0xE9)) == {found}
+    assert await search(api, a, nfd) == {found}
+
+
 async def test_query_length_limit(api: httpx.AsyncClient, auth_headers: AuthHeaders) -> None:
     a = auth_headers(USER_A)
     ok = await api.get(NOTES, params={"q": "ع" * 200}, headers=a)

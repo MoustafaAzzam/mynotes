@@ -139,6 +139,8 @@ async def test_foreign_or_unknown_tag_ids_are_404_and_change_nothing(
             assert [t["id"] for t in reloaded["tags"]] == [mine]
         assert res.status_code == 404, res.text
         assert res.json()["error"]["code"] == "NOT_FOUND"
+        # The editor tells a missing tag apart from a missing note (US3 review).
+        assert res.json()["error"]["details"] == {"field": "tag_ids"}
     # B's tag has no assignment to A's notes.
     assert (await api.get(TAGS, headers=b)).json()["items"][0]["note_count"] == 0
 
@@ -268,6 +270,21 @@ async def test_a_cursor_only_works_for_the_sort_it_was_made_for(
         NOTES, params={"sort": "updated_at", "cursor": page["next_cursor"]}, headers=a
     )
     assert res.status_code == 422
+
+
+@pytest.mark.parametrize("change", [{"q": "other"}, {"tag_id": "tag"}])
+async def test_a_cursor_only_works_for_the_filter_it_was_made_for(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders, change: dict[str, str]
+) -> None:
+    a = auth_headers(USER_A)
+    await seed(api, a)
+    page = await listing(api, a, limit=2)
+    params = dict(change)
+    if "tag_id" in params:
+        params["tag_id"] = await tag(api, a, "filter")
+    res = await api.get(NOTES, params=params | {"cursor": page["next_cursor"]}, headers=a)
+    assert res.status_code == 422
+    assert res.json()["error"]["details"]["fields"][0]["field"] == "cursor"
 
 
 # ---------- tag filter ---------------------------------------------------------------------------

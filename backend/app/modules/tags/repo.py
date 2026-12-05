@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.core.db_errors import sqlstate_of
+
 _NOTE_COUNT = (
     "(select count(*) from app.note_tags nt"
     " where nt.tag_id = t.id and nt.user_id = t.user_id) as note_count"
@@ -23,6 +25,9 @@ _LIST = text(
     " where t.user_id = :user_id order by t.normalized_name, t.id limit :limit"
 )
 _COUNT = text("select count(*) from app.tags where user_id = :user_id")
+# Serializes tag creation per user for the rest of the transaction, so two concurrent creates
+# can't both pass the count check (US3 review).
+_LOCK = text("select pg_advisory_xact_lock(hashtextextended('app.tags:' || :user_id, 0))")
 # A name that collides with another of the user's tags inserts nothing (no exception, so the
 # transaction stays usable): the service answers 409 DUPLICATE_TAG.
 _INSERT = text(
@@ -47,6 +52,10 @@ class DuplicateName(Exception):
 
 async def list_tags(conn: AsyncConnection, user_id: uuid.UUID, limit: int) -> Sequence[Row[Any]]:
     return (await conn.execute(_LIST, {"user_id": user_id, "limit": limit})).all()
+
+
+async def lock_for_create(conn: AsyncConnection, user_id: uuid.UUID) -> None:
+    await conn.execute(_LOCK, {"user_id": str(user_id)})
 
 
 async def count(conn: AsyncConnection, user_id: uuid.UUID) -> int:
@@ -74,7 +83,7 @@ async def rename(
     try:
         result = await conn.execute(_RENAME, {"id": tag_id, "user_id": user_id, "name": name})
     except IntegrityError as exc:
-        if getattr(exc.orig, "sqlstate", None) == "23505":
+        if sqlstate_of(exc) == "23505":
             raise DuplicateName from exc
         raise
     return result.one_or_none()

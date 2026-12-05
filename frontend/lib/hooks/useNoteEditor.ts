@@ -183,6 +183,11 @@ function fieldErrorsFrom(error: ApiError): FieldErrors {
   return errors;
 }
 
+/** A 404 about a tag in the draft (deleted elsewhere), not about the note (US3 review). */
+export function isMissingTag(error: ApiError): boolean {
+  return error.kind === "notFound" && error.details.field === "tag_ids";
+}
+
 function asApiError(error: unknown): ApiError {
   return error instanceof ApiError
     ? error
@@ -294,7 +299,7 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
               : { type: "failed", error: reload },
           );
         }
-      } else if (error.kind === "notFound" && current.noteId) {
+      } else if (error.kind === "notFound" && current.noteId && !isMissingTag(error)) {
         dispatch({ type: "deletedElsewhere" });
       } else if (error.kind === "validation") {
         const errors = fieldErrorsFrom(error);

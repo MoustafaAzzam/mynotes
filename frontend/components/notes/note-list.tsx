@@ -116,7 +116,12 @@ export function NoteList() {
     getNextPageParam: (last) => last.next_cursor,
   });
   const tags = useQuery({ queryKey: tagKeys.all, queryFn: ({ signal }) => tagsApi.list(signal) });
-  const tagName = view.tagId ? (tags.data?.find((t) => t.id === view.tagId)?.name ?? null) : null;
+  // null while loading; "" when the tag in the URL isn't one of ours (deleted, or an old link).
+  const tagName = view.tagId
+    ? tags.isSuccess
+      ? (tags.data.find((t) => t.id === view.tagId)?.name ?? "")
+      : null
+    : null;
 
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
   const pinned = items.filter((n) => n.is_pinned);
@@ -127,17 +132,20 @@ export function NoteList() {
   const shown = pinned.length + others.length;
   const filtered = Boolean(params.q || params.tagId || view.pinnedOnly);
 
-  const { fetchNextPage, isFetchingNextPage } = query;
+  const { fetchNextPage, isFetchingNextPage, isFetchNextPageError } = query;
   const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = sentinel.current;
-    if (!node || !canLoadMore || typeof IntersectionObserver === "undefined") return;
+    // After a failed page only the "Try again" button retries: a new observer fires at once
+    // while the end of the list is on screen, which would retry forever (US3 review).
+    if (!node || !canLoadMore || isFetchNextPageError) return;
+    if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [canLoadMore, isFetchingNextPage, fetchNextPage]);
+  }, [canLoadMore, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 sm:p-6">
