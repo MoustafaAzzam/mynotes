@@ -43,6 +43,8 @@ _RENAME = text(
 _DELETE = text("delete from app.tags where id = :id and user_id = :user_id returning id")
 # `for key share` holds the tags until the saving transaction ends: a concurrent delete waits
 # instead of removing a tag between this check and the note_tags insert (US3 review round 2).
+# A rename waits too (`normalized_name` is in a unique index, so it is a key update); a save
+# holds the lock only for its own short transaction.
 _OWNED = text(
     "select id from app.tags where user_id = :user_id and id = any(:ids) order by id for key share"
 ).bindparams(bindparam("ids", type_=ARRAY(UUID(as_uuid=True))))

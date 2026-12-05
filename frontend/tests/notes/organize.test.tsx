@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import { NoteList } from "@/components/notes/note-list";
+import { ApiError } from "@/lib/api/client";
 import type { NotePage, NoteSummary } from "@/lib/api/notes";
 import { listHref, readListView } from "@/lib/notes/list-params";
 
@@ -316,6 +317,48 @@ describe("NoteList", () => {
     expect(box).toHaveValue("older");
     navigate("/app");
     expect(box).toHaveValue("");
+  });
+
+  it("following a link cancels a pending search write (it would cancel that navigation)", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    const link = document.body.appendChild(document.createElement("a"));
+    link.href = "/app/notes/1";
+    link.addEventListener("click", (e) => e.preventDefault());
+    await userEvent.type(box, "abc");
+    await userEvent.click(link);
+    await new Promise((r) => setTimeout(r, 450));
+    expect(replaceState).not.toHaveBeenCalled();
+    link.remove();
+  });
+
+  it("an address change from outside drops a search not written yet", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "abc");
+    navigate("/app?view=pinned"); // e.g. the sidebar's Pinned link, within 300 ms
+    expect(box).toHaveValue("");
+    await new Promise((r) => setTimeout(r, 450));
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("Try again after a rejected cursor (422) starts the list over", async () => {
+    let first = true;
+    api.list.mockImplementation((_p: unknown, cursor: string | null) => {
+      if (!cursor) return Promise.resolve(page([summary(1)], first ? "old" : null));
+      first = false;
+      return Promise.reject(new ApiError({ kind: "validation", status: 422 }));
+    });
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(expect.anything(), null, expect.anything()),
+    );
+    expect(await screen.findByText("Note 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
   it("a filter tag that no longer exists is named as deleted", async () => {

@@ -519,6 +519,19 @@ describe("tags (US3)", () => {
     expect(status()).toHaveTextContent("Unsaved changes");
     expect(api.save).not.toHaveBeenCalled();
   });
+  it("a tag created in the picker isn't shown as deleted before the list reloads", async () => {
+    const created = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000004", name: "Fresh" };
+    tagsApiMock.create.mockImplementation(() => {
+      tagsApiMock.list.mockReturnValue(new Promise(() => undefined)); // the reload never lands
+      return Promise.resolve(created);
+    });
+    renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "Fresh");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("button", { name: "Remove tag Fresh" })).toBeInTheDocument();
+  });
+
   it("a tag deleted elsewhere is marked, and its 404 is not 'note deleted' (US3 review)", async () => {
     const gone = { id: "7a000000-0000-4000-8000-0000000000ff", name: "old" };
     api.save.mockRejectedValue(

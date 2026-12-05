@@ -7,12 +7,12 @@
  * previous text is aborted by TanStack Query when its key changes.
  */
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { NoteSort } from "@/lib/api/notes";
-import { listHref, type ListView, QUERY_MAX, readListView } from "@/lib/notes/list-params";
+import { listHref, type ListView, QUERY_MAX } from "@/lib/notes/list-params";
 
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -25,42 +25,78 @@ const SORT_LABELS: Record<NoteSort, string> = {
 /**
  * Replace the list's URL in place. `/app` renders nothing from the query on the server, so a
  * `router.replace` round trip isn't needed: Next.js syncs `useSearchParams` with the History
- * API at once. The URL therefore never lags behind the controls, and a late update can't
- * overwrite newer typing (US3 review, rounds 1–2).
+ * API at once, so the URL never lags behind the controls (US3 review, rounds 1–2).
+ *
+ * Next.js treats `replaceState` as a navigation that cancels one still loading (Next 15.5
+ * action queue), so a write must never land after the user clicked a link (round 3): a click
+ * on any link cancels the pending search write, and an unchanged address is never written.
  */
-function showInUrl(view: ListView): string {
+function writeUrl(view: ListView): string {
   const href = listHref(view);
-  window.history.replaceState(null, "", href);
-  return readListView(new URL(href, window.location.origin).searchParams).q;
+  if (href !== window.location.pathname + window.location.search) {
+    window.history.replaceState(null, "", href);
+  }
+  return href;
+}
+
+/** The `q` the URL would show for this text (blank and over-long text are normalized). */
+function urlQ(text: string): string {
+  return text.trim() ? [...text].slice(0, QUERY_MAX).join("") : "";
 }
 
 export function ListControls({ view, tagName }: { view: ListView; tagName: string | null }) {
   const searchId = useId();
   const sortId = useId();
   const [text, setText] = useState(view.q);
-  // The `q` the URL shows because of this box (blank and over-long text are normalized there).
-  const shownQ = useRef(view.q);
+  // The list address this component last wrote; any other address came from outside.
+  const written = useRef(listHref(view));
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef(view);
+  latest.current = view;
 
-  // Back/Forward or a link changed `q`: show it in the box.
+  const cancelPending = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
+
+  // Back/Forward or a link changed the address: it is the truth, including `q`. Drop any
+  // search that hadn't been written yet.
+  const href = listHref(view);
   useEffect(() => {
-    if (view.q !== shownQ.current) {
-      shownQ.current = view.q;
-      setText(view.q);
+    if (href !== written.current) {
+      cancelPending();
+      written.current = href;
+      setText(latest.current.q);
     }
-  }, [view.q]);
+  }, [href, cancelPending]);
+
+  // Following any link cancels a pending write, so it can't cancel that navigation.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.("a[href]")) cancelPending();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      cancelPending();
+    };
+  }, [cancelPending]);
 
   // Every control writes the box's current text too, so a pending search is never dropped.
   const update = (change: Partial<ListView>) => {
-    shownQ.current = showInUrl({ ...view, q: text, ...change });
+    cancelPending();
+    written.current = writeUrl({ ...latest.current, q: urlQ(text), ...change });
   };
 
   useEffect(() => {
-    if (text === shownQ.current) return;
-    const timer = window.setTimeout(() => {
-      shownQ.current = showInUrl({ ...view, q: text });
+    cancelPending();
+    if (urlQ(text) === latest.current.q) return;
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      written.current = writeUrl({ ...latest.current, q: urlQ(text) });
     }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [text, view]);
+    return cancelPending;
+  }, [text, cancelPending]);
 
   const setSort = (sort: NoteSort) => update({ sort });
   const toggleOrder = () => update({ order: view.order === "asc" ? "desc" : "asc" });

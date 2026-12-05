@@ -118,9 +118,10 @@ export function NoteList() {
   });
   const tags = useQuery({ queryKey: tagKeys.all, queryFn: ({ signal }) => tagsApi.list(signal) });
   // null while loading; "" when the tag in the URL isn't one of ours (deleted, or an old link).
+  // Cached data wins even when a background refetch failed (v5 then reports isError).
   const tagName = !view.tagId
     ? null
-    : tags.isSuccess
+    : tags.data
       ? (tags.data.find((t) => t.id === view.tagId)?.name ?? "")
       : tags.isError
         ? "name unavailable"

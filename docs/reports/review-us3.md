@@ -51,6 +51,28 @@ so focus and typing were lost (pre-existing). The controls now hide only in the 
 - Frontend: 198 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 passing.
 
-## Round 3
+## Round 3: 3 important, 1 pre-existing, 4 nits
 
-Pending: a re-review of the round-2 fixes.
+Verified in the installed Next.js 15.5.29 (`app-router-instance.js`): a `replaceState` dispatches
+`ACTION_RESTORE`, and a navigate or restore marks a pending navigation `discarded`. So a late
+search write could cancel a click on a note. The timer logic was restructured:
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | A debounced write during a pending navigation cancels it | A capture-phase click on any link cancels the pending write; an unchanged address is never written | organize test "following a link cancels a pending search write" (fails on round-2 code) |
+| 2 | important | An old timer could undo a sort or order change | One timer in a ref, cleared by every control; it reads the latest view from a ref | organize test "a sort change mid-search…" |
+| 3 | important | Whitespace-only text re-wrote the same URL after every view change | The text is compared by the `q` the URL would show; the timer runs only on text changes | same |
+| 4 | pre-existing | A link that kept `q` didn't clear unwritten typing | Any address the component didn't write is authoritative: the pending write is dropped and the box shows its `q` | organize test "an address change from outside…" (fails on round-2 code) |
+| 5 | nit | "name unavailable" shown while cached data exists | The cached list wins | — |
+| 6 | nit | JS `trim` removes U+FEFF | Explicit trim that keeps it; the create request uses it too | — |
+| 7 | nit | `for key share` also delays renames | Commented; a save's transaction is short | — |
+| 8 | nit | Missing tests | Added: 422 "Try again" restarts the list; a version-1 cursor is 422; a new picker chip isn't marked deleted before the reload | 3 tests |
+
+**Results**:
+- Backend: 50 organize/tags tests passing; ruff and mypy clean.
+- Frontend: 202 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 (one US1 reset-timing retry).
+
+## Round 4
+
+Pending: a re-review of the round-3 restructure.

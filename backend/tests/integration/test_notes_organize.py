@@ -287,6 +287,28 @@ async def test_a_cursor_only_works_for_the_filter_it_was_made_for(
     assert res.json()["error"]["details"]["fields"][0]["field"] == "cursor"
 
 
+async def test_a_version_1_cursor_is_rejected(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders
+) -> None:
+    """Cursors from before the filter fingerprint (version 1) are 422, never misread."""
+    import base64
+    import json
+
+    a = auth_headers(USER_A)
+    await seed(api, a)
+    payload = {
+        "v": 1,
+        "s": "updated_at",
+        "o": "desc",
+        "p": False,
+        "k": "2026-12-01T00:00:00+00:00",
+        "i": str(uuid.uuid4()),
+    }
+    old = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+    res = await api.get(NOTES, params={"cursor": old}, headers=a)
+    assert res.status_code == 422
+
+
 # ---------- tag filter ---------------------------------------------------------------------------
 
 

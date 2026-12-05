@@ -27,11 +27,13 @@ export const NOTE_TAGS_MAX = 50;
  * character because JS lowercases a final Σ by context and Postgres doesn't; U+FEFF is not
  * whitespace on the server.
  */
+/** Trim like the server (Python `strip`): U+FEFF is kept; JS `trim` would remove it. */
+function trimName(name: string): string {
+  return name.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, "");
+}
+
 function comparable(name: string): string {
-  const collapsed = name
-    .normalize("NFC")
-    .replace(/[^\S\uFEFF]+/g, " ")
-    .trim();
+  const collapsed = trimName(name.normalize("NFC").replace(/[^\S\uFEFF]+/g, " "));
   return Array.from(collapsed, (c) => c.toLowerCase()).join("");
 }
 
@@ -80,7 +82,7 @@ export function TagPicker({
 
   const onCreate = (event: FormEvent) => {
     event.preventDefault();
-    const name = filter.trim();
+    const name = trimName(filter);
     if (name && !exact && !full) create.mutate(name);
   };
 
