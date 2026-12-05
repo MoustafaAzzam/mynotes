@@ -4,11 +4,12 @@
  * tests/editor/note-editor.test.tsx.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
+import { lastTyped } from "@/components/notes/list-controls";
 import { NoteList } from "@/components/notes/note-list";
 import { ApiError } from "@/lib/api/client";
 import type { NotePage, NoteSummary } from "@/lib/api/notes";
@@ -100,6 +101,7 @@ const lastHref = () => replaceState.mock.lastCall?.[2];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  lastTyped.at = -Infinity; // shared module state: no typing carried over from another test
   url.search = "";
   const real = window.history.replaceState.bind(window.history);
   real(null, "", "/app");
@@ -171,7 +173,7 @@ describe("NoteList", () => {
     // The address updates with every key (no delayed write that could cancel a navigation).
     await userEvent.type(box, "mi");
     const typedAt = performance.now();
-    expect(lastHref()).toBe("/app?q=mi");
+    await waitFor(() => expect(lastHref()).toBe("/app?q=mi"));
     expect(api.list).toHaveBeenCalledTimes(1);
     // One request, at least 300 ms after the last key.
     await waitFor(() =>
@@ -185,7 +187,7 @@ describe("NoteList", () => {
     expect(api.list).toHaveBeenCalledTimes(2);
 
     await userEvent.type(box, "lk");
-    expect(lastHref()).toBe("/app?q=milk");
+    await waitFor(() => expect(lastHref()).toBe("/app?q=milk"));
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ q: "milk" }),
@@ -203,9 +205,9 @@ describe("NoteList", () => {
     renderList();
     const sort = await screen.findByRole("combobox", { name: "Sort by" });
     await userEvent.selectOptions(sort, "title");
-    expect(lastHref()).toBe("/app?sort=title");
+    await waitFor(() => expect(lastHref()).toBe("/app?sort=title"));
     await userEvent.click(screen.getByRole("button", { name: "Descending order" }));
-    expect(lastHref()).toBe("/app?sort=title&order=asc");
+    await waitFor(() => expect(lastHref()).toBe("/app?sort=title&order=asc"));
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "title", order: "asc" }),
@@ -241,7 +243,7 @@ describe("NoteList", () => {
       expect.anything(),
     );
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    expect(lastHref()).toBe("/app");
+    await waitFor(() => expect(lastHref()).toBe("/app"));
   });
 
   it("loads the next page with the cursor", async () => {
@@ -291,7 +293,7 @@ describe("NoteList", () => {
     // Typed, then the sort changed before the 300 ms passed: both reach the URL.
     await userEvent.type(box, "abc");
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "title");
-    expect(lastHref()).toBe("/app?q=abc&sort=title");
+    await waitFor(() => expect(lastHref()).toBe("/app?q=abc&sort=title"));
     expect(box).toHaveValue("abc");
 
     // Only spaces: the URL drops q, but the box keeps what was typed.
@@ -315,13 +317,45 @@ describe("NoteList", () => {
     expect(box).toHaveValue("");
   });
 
-  it("nothing writes the address later: time passing after typing changes nothing", async () => {
+  it("writes are rate-limited, and a click elsewhere writes the latest search first", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "abc");
+    await userEvent.type(box, "abcdef", { delay: 0 });
     const writes = replaceState.mock.calls.length;
-    await new Promise((r) => setTimeout(r, 450));
+    expect(writes).toBeLessThan(6); // not one per key
+    // Pressing on anything else (e.g. a link) first writes what the box shows.
+    const link = document.body.appendChild(document.createElement("a"));
+    link.href = "/app/notes/1";
+    fireEvent.pointerDown(link);
+    expect(lastHref()).toBe("/app?q=abcdef");
+    link.remove();
+  });
+
+  it("Back or a link to another search loads it at once (only typing waits)", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    await screen.findByRole("searchbox", { name: "Search notes" });
+    const before = performance.now();
+    navigate("/app?q=older");
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "older" }),
+        null,
+        expect.anything(),
+      ),
+    );
+    expect(performance.now() - before).toBeLessThan(250);
+  });
+
+  it("Back drops a write not made yet", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "ab", { delay: 0 });
+    const writes = replaceState.mock.calls.length;
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await new Promise((r) => setTimeout(r, 300));
     expect(replaceState.mock.calls.length).toBe(writes);
   });
 

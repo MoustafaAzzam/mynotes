@@ -1,15 +1,18 @@
 /**
  * Tag names on the client, as close as practical to the server's `normalize_name` and
  * `normalized_name` (US3 review). The server decides; these only avoid needless requests.
- * Whitespace follows Python's `str.isspace`: JS `\s` also matches U+FEFF (not whitespace in
- * Python) and misses U+001C–U+001F and U+0085 (whitespace in Python).
  */
-const EDGES = /^(?:[^\S\uFEFF]|[\x1c-\x1f\x85])+|(?:[^\S\uFEFF]|[\x1c-\x1f\x85])+$/g;
-const RUNS = /(?:[^\S\uFEFF]|[\x1c-\x1f\x85])+/g;
+import { collapsePy, trimPy } from "@/lib/text";
 
-/** Trim like Python `str.strip()`. */
-export function trimName(name: string): string {
-  return name.replace(EDGES, "");
+/** Characters the server ignores when deciding a name is blank (`_INVISIBLE`). */
+const INVISIBLE = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+
+/** Trim like the server (Python `str.strip()`). */
+export const trimName = trimPy;
+
+/** True when the server would reject the name as blank. */
+export function isBlankName(name: string): boolean {
+  return trimPy(name.replace(INVISIBLE, "")) === "";
 }
 
 /**
@@ -17,6 +20,6 @@ export function trimName(name: string): string {
  * character because JS lowercases a final Σ by context and Postgres doesn't.
  */
 export function comparableName(name: string): string {
-  const collapsed = trimName(name.normalize("NFC").replace(RUNS, " "));
-  return Array.from(collapsed, (c) => c.toLowerCase()).join("");
+  const collapsed = trimPy(collapsePy(name.normalize("NFC")));
+  return Array.from(collapsed, (ch) => ch.toLowerCase()).join("");
 }

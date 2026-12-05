@@ -3,16 +3,17 @@
 /**
  * Search, sort and active-filter controls for the notes list (T093; FR-SEARCH-01, FR-SORT-*;
  * research R21). The state lives in the URL query, so it survives navigation and reloads.
- * Typing updates the URL at once, in place (History API); the list request waits for 300 ms of
- * quiet, and the request for older text is aborted by TanStack Query when its key changes.
+ * Typing updates the URL in place (History API, rate-limited); the list request waits for 300 ms
+ * of quiet typing, and the request for older text is aborted when its query key changes.
  */
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { NoteSort } from "@/lib/api/notes";
 import { listHref, type ListView, QUERY_MAX, readListView } from "@/lib/notes/list-params";
+import { trimPy } from "@/lib/text";
 
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -22,60 +23,147 @@ const SORT_LABELS: Record<NoteSort, string> = {
   title: "Title",
 };
 
+/** Writes at most this often: browsers limit `replaceState` (Safari: ~100 per 10 s). */
+const WRITE_GAP_MS = 120;
+
 /**
- * Write the list's URL in place, at once. `/app` renders nothing from its query on the server,
- * and Next.js syncs `useSearchParams` with the History API, so no `router.replace` round trip
- * is needed. Writes happen only inside a user's own input event on this page, never from a
- * timer: Next.js treats `replaceState` as a navigation that cancels one still loading, so a
- * delayed write could swallow a click or Back (US3 review, rounds 1–4). The 300 ms debounce
- * applies to the list request instead (note-list.tsx).
+ * When the box was last typed in, and under which sort and filter, so the list waits 300 ms
+ * for typing only (not for Back/Forward or links) and never mixes an old `q` with a new sort.
  */
-function writeUrl(view: ListView): string {
-  const href = listHref(view);
-  const here = window.location.pathname + window.location.search;
-  if (window.location.pathname === "/app" && href !== here) {
-    window.history.replaceState(null, "", href);
-  }
-  return href;
+export const lastTyped = { at: -Infinity, rest: "" };
+
+/** The list settings other than `q`. */
+export function restOf(view: Pick<ListView, "tagId" | "sort" | "order">): string {
+  return `${view.tagId}|${view.sort}|${view.order}`;
 }
 
 /** The `q` the URL shows for this text (blank text is dropped, long text cut at 200). */
 function urlQ(text: string): string {
-  return text.trim() ? [...text].slice(0, QUERY_MAX).join("") : "";
+  return trimPy(text) ? [...text].slice(0, QUERY_MAX).join("") : "";
+}
+
+function hereHref(): string {
+  return window.location.pathname + window.location.search;
+}
+
+/**
+ * Writes the list address in place (US3 review, rounds 1–5). `/app` renders nothing from its
+ * query on the server, and Next.js syncs `useSearchParams` with the History API, so no
+ * `router.replace` round trip is needed. Next.js treats `replaceState` as a navigation that
+ * cancels one still loading, so:
+ * - writes are rate-limited, and the latest one is flushed before any click or key elsewhere
+ *   on the page, i.e. before anything the user does can start a navigation;
+ * - Back/Forward (popstate) drops a write not made yet, and nothing is written off `/app`;
+ * - a write the browser refuses is kept and tried again at the next flush.
+ * Typing while a clicked link is still loading cancels that link: the last action wins, as
+ * when typing an address while a page loads.
+ */
+function useListUrl(searchBox: React.RefObject<HTMLInputElement | null>) {
+  const pending = useRef<string | null>(null);
+  const lastAt = useRef(0);
+  const timer = useRef<number | undefined>(undefined);
+  // Written but not yet seen in `useSearchParams`, oldest first.
+  const unseen = useRef<string[]>([]);
+
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const href = pending.current;
+    if (href === null) return;
+    if (window.location.pathname !== "/app") {
+      pending.current = null;
+      return;
+    }
+    if (href !== hereHref()) {
+      try {
+        window.history.replaceState(null, "", href);
+      } catch {
+        return; // refused (rate limit): kept for the next flush
+      }
+      unseen.current.push(href);
+    }
+    pending.current = null;
+    lastAt.current = performance.now();
+  }, []);
+
+  const write = useCallback(
+    (href: string) => {
+      pending.current = href;
+      const wait = lastAt.current + WRITE_GAP_MS - performance.now();
+      if (wait <= 0) flush();
+      else timer.current ??= window.setTimeout(flush, wait);
+    },
+    [flush],
+  );
+
+  useEffect(() => {
+    const beforeAction = (event: Event) => {
+      if (event.target !== searchBox.current) flush();
+    };
+    const onPopState = () => {
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      pending.current = null;
+    };
+    document.addEventListener("pointerdown", beforeAction, true);
+    document.addEventListener("keydown", beforeAction, true);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      document.removeEventListener("pointerdown", beforeAction, true);
+      document.removeEventListener("keydown", beforeAction, true);
+      window.removeEventListener("popstate", onPopState);
+      onPopState(); // unmounting means leaving the list: nothing more to write
+    };
+  }, [flush, searchBox]);
+
+  /** True when `href` (from `useSearchParams`) is one of ours arriving; false if from outside. */
+  const isOurs = useCallback((href: string) => {
+    const index = unseen.current.indexOf(href);
+    if (index < 0) return false;
+    unseen.current = unseen.current.slice(index + 1);
+    return true;
+  }, []);
+
+  /** The list as last asked for: the pending write, else the live address. */
+  const current = useCallback(
+    (): ListView =>
+      readListView(new URL(pending.current ?? hereHref(), window.location.origin).searchParams),
+    [],
+  );
+
+  return { write, isOurs, current };
 }
 
 export function ListControls({ view, tagName }: { view: ListView; tagName: string | null }) {
   const searchId = useId();
   const sortId = useId();
+  const searchBox = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(view.q);
-  // The list address this component last wrote; any other address came from outside (Back,
-  // Forward, a link) and is shown as is.
-  const href = listHref(view);
-  const written = useRef(href);
-  useEffect(() => {
-    if (href !== written.current) {
-      written.current = href;
-      setText(readListView(new URL(href, window.location.origin).searchParams).q);
-    }
-  }, [href]);
+  const url = useListUrl(searchBox);
 
-  // Changes build on the address just written, not on `view`, which updates a moment later.
-  const update = (change: Partial<ListView>) => {
-    const base = readListView(new URL(written.current, window.location.origin).searchParams);
-    written.current = writeUrl({ ...base, ...change });
+  // Back, Forward or a link changed the address: it is the truth, including `q`.
+  const href = listHref(view);
+  const seen = useRef(href);
+  useEffect(() => {
+    if (href === seen.current) return;
+    seen.current = href;
+    if (!url.isOurs(href)) setText(view.q);
+  }, [href, view.q, url]);
+
+  // Every change keeps the box's current text, so a pending search is never dropped.
+  const update = (change: Partial<ListView>, typed = text) => {
+    const next = listHref({ ...url.current(), q: urlQ(typed), ...change });
+    url.write(next);
+    return next;
   };
   const onSearch = (value: string) => {
     setText(value);
-    update({ q: urlQ(value) });
+    lastTyped.at = performance.now();
+    lastTyped.rest = restOf(url.current());
+    update({}, value);
   };
   const setSort = (sort: NoteSort) => update({ sort });
-  const toggleOrder = () =>
-    update({
-      order:
-        readListView(new URL(written.current, window.location.origin).searchParams).order === "asc"
-          ? "desc"
-          : "asc",
-    });
+  const toggleOrder = () => update({ order: url.current().order === "asc" ? "desc" : "asc" });
 
   return (
     <div className="grid gap-2">
@@ -95,6 +183,7 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
             value={text}
             maxLength={QUERY_MAX}
             placeholder="Search notes"
+            ref={searchBox}
             onChange={(e) => onSearch(e.target.value)}
             className="ps-8"
           />

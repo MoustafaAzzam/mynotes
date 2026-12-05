@@ -29,7 +29,7 @@ import { noteKeys } from "@/lib/api/notes";
 import { type Tag, tagKeys, tagsApi } from "@/lib/api/tags";
 import { listHref, readListView } from "@/lib/notes/list-params";
 import { tagErrorMessage } from "@/lib/tags/messages";
-import { trimName } from "@/lib/tags/names";
+import { isBlankName, trimName } from "@/lib/tags/names";
 import { cn } from "@/lib/utils";
 
 function RenameForm({ tag, onDone }: { tag: Tag; onDone: () => void }) {
@@ -49,7 +49,7 @@ function RenameForm({ tag, onDone }: { tag: Tag; onDone: () => void }) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = trimName(name);
-    if (!value || value === tag.name) onDone();
+    if (isBlankName(value) || value === tag.name) onDone();
     else rename.mutate(value);
   };
   return (
@@ -108,7 +108,7 @@ export function TagManager() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = trimName(name);
-    if (value) create.mutate(value);
+    if (!isBlankName(value)) create.mutate(value);
   };
 
   return (
@@ -200,7 +200,7 @@ export function TagManager() {
           type="submit"
           size="sm"
           variant="outline"
-          disabled={!trimName(name) || create.isPending}
+          disabled={isBlankName(name) || create.isPending}
         >
           <Plus className="size-4" aria-hidden="true" />
           Add

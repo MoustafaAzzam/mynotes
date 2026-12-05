@@ -103,6 +103,25 @@ rounds of patching that timer kept opening new cases, so the timer was removed:
 - Frontend: 204 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 passing at the first attempt.
 
-## Round 5
+## Round 5: 2 important, 5 nits
 
-Pending: a re-review of the round-4 redesign.
+| # | Severity | Finding | Fix |
+|---|----------|---------|-----|
+| 1 | important | One `replaceState` per key can exceed browser limits (Safari ~100 per 10 s) | One writer (`useListUrl`) owns every write. At most one per 120 ms; the latest is flushed on any pointerdown or keydown outside the box (before anything the user does can navigate); popstate and unmount drop an unwritten one; a refused write is kept for the next flush |
+| 2 | important | Typing while a clicked link still loads cancels that link | **Accepted as intended**: the last user action wins, as when typing an address while a page loads. Documented in `useListUrl` |
+| 3 | nit | The 300 ms wait also applied to Back, links, and to q alongside a new sort | Only typing waits: typed within the last second under the same sort and filter. Otherwise q applies at once, so an old q is never combined with a new sort |
+| 4 | nit | `update()` built on a ref synced in an effect | Builds on the pending write, else the live address |
+| 5 | nit | Search `q` was trimmed with JS rules | Shared `lib/text.ts` (`trimPy`, `collapsePy`), used by the list params and tag names |
+| 6 | nit | Names the server rejects as blank (zero-width only) still enabled Create and Add | `isBlankName` mirrors the server's `_INVISIBLE` rule |
+| 7 | nit | Every write re-renders the sidebar | Bounded by the 120 ms write gap; no change |
+
+Arriving addresses are matched against the writer's own unseen writes. A match is ours; anything
+else came from outside and is shown in the box.
+
+**Results**:
+- Frontend: 206 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 at the first attempt.
+
+## Round 6
+
+Pending: a re-review of the round-5 writer.

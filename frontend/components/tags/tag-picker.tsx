@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type Tag, tagKeys, tagsApi } from "@/lib/api/tags";
 import { tagErrorMessage } from "@/lib/tags/messages";
-import { comparableName, trimName } from "@/lib/tags/names";
+import { comparableName, isBlankName, trimName } from "@/lib/tags/names";
 import { cn } from "@/lib/utils";
 
 /** Server cap on tags per note (contract `NoteSave.tag_ids` maxItems). */
@@ -68,7 +68,7 @@ export function TagPicker({
   const onCreate = (event: FormEvent) => {
     event.preventDefault();
     const name = trimName(filter);
-    if (name && !exact && !full) create.mutate(name);
+    if (!isBlankName(name) && !exact && !full) create.mutate(name);
   };
 
   return (
@@ -116,7 +116,7 @@ export function TagPicker({
               onChange={(e) => setFilter(e.target.value)}
               className="h-8"
             />
-            {needle && !exact && !full && (
+            {!isBlankName(filter) && !exact && !full && (
               <Button type="submit" size="sm" disabled={create.isPending}>
                 <Plus className="size-4" aria-hidden="true" />
                 Create

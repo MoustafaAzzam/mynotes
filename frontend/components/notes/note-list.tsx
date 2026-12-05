@@ -12,13 +12,19 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ListControls, SEARCH_DEBOUNCE_MS } from "@/components/notes/list-controls";
+import {
+  lastTyped,
+  ListControls,
+  restOf,
+  SEARCH_DEBOUNCE_MS,
+} from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
 import { type NoteSummary, noteKeys, notesApi } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
 import { listHref, listParamsOf, readListView } from "@/lib/notes/list-params";
+import { trimPy } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
 export const COLOR_DOT: Record<string, string> = {
@@ -108,17 +114,25 @@ export function NoteList() {
   const searchKey = search.toString();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `searchKey` is the content of `search`
   const view = useMemo(() => readListView(search), [searchKey]);
-  // The request waits for 300 ms of quiet typing (FR-SEARCH-01); clearing the search is at once.
-  const typedQ = view.q.trim();
-  const [requestQ, setRequestQ] = useState(typedQ);
+  // The request waits for 300 ms of quiet typing (FR-SEARCH-01). Only typing waits: Back,
+  // Forward, links and clearing apply at once, and so does q when the sort or filter changes
+  // with it, so an old q is never combined with a new sort (US3 review round 5).
+  const typedQ = trimPy(view.q);
+  const rest = restOf(view);
+  const [settled, setSettled] = useState({ q: typedQ, rest });
+  // Typed within the last second, under these settings (the address can land a little later).
+  const typing =
+    typedQ !== "" && lastTyped.rest === rest && performance.now() - lastTyped.at < 1000;
+  const waiting = typing && typedQ !== settled.q && rest === settled.rest;
   useEffect(() => {
-    if (!typedQ) {
-      setRequestQ("");
+    if (!waiting) {
+      setSettled((s) => (s.q === typedQ && s.rest === rest ? s : { q: typedQ, rest }));
       return;
     }
-    const timer = window.setTimeout(() => setRequestQ(typedQ), SEARCH_DEBOUNCE_MS);
+    const timer = window.setTimeout(() => setSettled({ q: typedQ, rest }), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [typedQ]);
+  }, [typedQ, rest, waiting]);
+  const requestQ = waiting ? settled.q : typedQ;
   const params = useMemo(() => ({ ...listParamsOf(view), q: requestQ }), [view, requestQ]);
 
   const query = useInfiniteQuery({
