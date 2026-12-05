@@ -536,6 +536,8 @@ describe("tags (US3)", () => {
     await userEvent.type(title(), "!");
     await userEvent.click(saveButton());
     expect(await screen.findByText(/A tag on this note was deleted/)).toBeInTheDocument();
+    // The tag list is reloaded so the picker can mark which tag is gone.
+    await waitFor(() => expect(tagsApiMock.list.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(
       screen.queryByRole("alertdialog", { name: "This note no longer exists." }),
     ).not.toBeInTheDocument();

@@ -6,7 +6,7 @@
  * scrolls into view (or with "Load more"). Pin, color and tags are display-only here: they
  * change in the editor and are saved with it (research R7).
  */
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { ListControls } from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api/client";
 import { type NoteSummary, noteKeys, notesApi } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
 import { listHref, listParamsOf, readListView } from "@/lib/notes/list-params";
@@ -117,11 +118,13 @@ export function NoteList() {
   });
   const tags = useQuery({ queryKey: tagKeys.all, queryFn: ({ signal }) => tagsApi.list(signal) });
   // null while loading; "" when the tag in the URL isn't one of ours (deleted, or an old link).
-  const tagName = view.tagId
-    ? tags.isSuccess
+  const tagName = !view.tagId
+    ? null
+    : tags.isSuccess
       ? (tags.data.find((t) => t.id === view.tagId)?.name ?? "")
-      : null
-    : null;
+      : tags.isError
+        ? "name unavailable"
+        : null;
 
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
   const pinned = items.filter((n) => n.is_pinned);
@@ -134,6 +137,13 @@ export function NoteList() {
 
   const { fetchNextPage, isFetchingNextPage, isFetchNextPageError } = query;
   const sentinel = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
+  // A rejected cursor (422, e.g. issued before an API update) can't succeed again: start over.
+  const retryNextPage = () => {
+    if (query.error instanceof ApiError && query.error.kind === "validation") {
+      void queryClient.resetQueries({ queryKey: noteKeys.listOf(params), exact: true });
+    } else void fetchNextPage();
+  };
   useEffect(() => {
     const node = sentinel.current;
     // After a failed page only the "Try again" button retries: a new observer fires at once
@@ -156,7 +166,11 @@ export function NoteList() {
         {(shown > 0 || filtered) && <NewNoteButton />}
       </div>
 
-      {(shown > 0 || filtered) && <ListControls view={view} tagName={tagName} />}
+      {/* Hidden only in the true empty state: unmounting while a new search loads would drop
+          the box's focus and typing (US3 review round 2). */}
+      {!(query.isSuccess && shown === 0 && !filtered) && (
+        <ListControls view={view} tagName={tagName} />
+      )}
 
       {query.isPending && (
         <ul aria-busy="true" aria-label="Loading notes" className="grid gap-2">
@@ -225,7 +239,7 @@ export function NoteList() {
       {query.isError && shown > 0 && (
         <p role="alert" className="text-center text-sm text-destructive">
           Couldn&apos;t load more notes.{" "}
-          <button type="button" className="underline" onClick={() => void fetchNextPage()}>
+          <button type="button" className="underline" onClick={retryNextPage}>
             Try again
           </button>
         </p>

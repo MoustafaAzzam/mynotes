@@ -23,6 +23,34 @@ Every new frontend test failed against the code before its fix.
 - Frontend: 197 unit tests passing; lint and typecheck clean.
 - E2E and the full backend suite still need to run again (the servers were stopped for low memory).
 
-## Round 2
+## Round 2: 4 important, 1 pre-existing, 5 nits
 
-Pending: a re-review of the fixes for findings 1–5.
+The search-box findings were new edge cases of the round-1 patch, so the design changed instead
+of being patched again. `/app` renders nothing from its query on the server, so the list
+controls now replace the URL in place (`window.history.replaceState`, which Next.js syncs with
+`useSearchParams`). The URL never lags, and there are no in-flight pushes to track.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | A tag deleted between the ownership check and the `note_tags` insert still gave a bare 404 | `owned_ids` locks the checked tags `for key share` until the save commits, so a concurrent delete waits | organize/tags suites (the lock runs under `mynotes_api`) |
+| 2 | important | After the missing-tag 404 the picker didn't know which tag was gone | The tag list is invalidated on that error | editor test "a tag deleted elsewhere is marked…" |
+| 3 | important | Whitespace-only typing could be wiped | History API redesign: the URL-visible `q` is computed from the href | organize test "a sort change mid-search…" |
+| 4 | important | Pushes that never landed stayed tracked and swallowed later Back/Forward | History API redesign: nothing is tracked | organize test "Back/Forward or a link…" |
+| 5 | pre-existing | Sort, order or Clear filter during a pending search dropped it | Every control writes the box's current text | organize test "a sort change mid-search…" |
+| 6 | nit | A tag just created in the picker showed as deleted until the refetch | Added to the tag cache before joining the draft | — |
+| 7 | nit | The banner showed "Tag: …" forever when tags failed to load | Shows "name unavailable" | — |
+| 8 | nit | Notes saved before the fix keep NFD `content_text` | Not applicable: nothing is deployed and there is no stored user data. A backfill would also bump `updated_at` through the touch trigger. Recorded here for the first deploy. | — |
+| 9 | nit | The cursor payload changed without a version bump; "Try again" resent a rejected cursor | `_VERSION = 2`; "Try again" after a 422 resets the list query | — |
+| 10 | nit | The picker's name comparison differed from the server (final sigma, U+FEFF) | Lowercases per character; U+FEFF is not whitespace. Documented as a hint: the server decides and a 409 is still handled. | — |
+
+Also found while testing: clearing the search unmounted the controls while the full list loaded,
+so focus and typing were lost (pre-existing). The controls now hide only in the true empty state.
+
+**Results**:
+- Backend: 324 passing (full suite); ruff and mypy clean.
+- Frontend: 198 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 passing.
+
+## Round 3
+
+Pending: a re-review of the round-2 fixes.

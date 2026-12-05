@@ -22,7 +22,7 @@ from app.core.exceptions import ValidationAppError
 Sort = Literal["updated_at", "created_at", "title"]
 Order = Literal["asc", "desc"]
 
-_VERSION = 1
+_VERSION = 2  # 2: the filter fingerprint `f` (US3 review); version-1 cursors are 422
 
 
 def filter_key(q: str, tag_id: uuid.UUID | None) -> str:

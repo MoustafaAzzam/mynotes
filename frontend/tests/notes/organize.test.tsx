@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import { NoteList } from "@/components/notes/note-list";
 import type { NotePage, NoteSummary } from "@/lib/api/notes";
@@ -27,7 +27,8 @@ vi.mock("@/lib/api/notes", () => ({
 const tagsApi = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("@/lib/api/tags", () => ({ tagsApi, tagKeys: { all: ["tags"] } }));
 
-// A URL the test controls: router.replace updates it and re-renders through `useSearchParams`.
+// A URL the test controls. The list controls replace it through the History API (as Next.js
+// syncs it); `navigate` stands for Back/Forward or a link.
 const url = vi.hoisted(() => ({ search: "", listeners: new Set<() => void>() }));
 const router = vi.hoisted(() => ({
   push: vi.fn(),
@@ -87,14 +88,31 @@ function renderList() {
   return render(<NoteList />, { wrapper });
 }
 
+function setUrl(href: string) {
+  url.search = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
+  act(() => url.listeners.forEach((l) => l()));
+}
+const navigate = setUrl;
+let replaceState: MockInstance<History["replaceState"]>;
+const lastHref = () => replaceState.mock.lastCall?.[2];
+
 beforeEach(() => {
   vi.clearAllMocks();
   url.search = "";
+  replaceState = vi
+    .spyOn(window.history, "replaceState")
+    .mockImplementation((_state, _unused, href) => {
+      url.search = String(href).includes("?") ? String(href).split("?")[1]! : "";
+      url.listeners.forEach((l) => l());
+    });
   tagsApi.list.mockResolvedValue([
     { id: "7a000000-0000-4000-8000-000000000001", name: "work", note_count: 1, created_at: "" },
   ]);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  replaceState.mockRestore();
+});
 
 describe("URL list state", () => {
   it("reads and writes q, tag, sort, order and the pinned view; defaults are dropped", () => {
@@ -148,10 +166,10 @@ describe("NoteList", () => {
     let started = performance.now();
     await userEvent.type(box, "mi");
     let typedAt = performance.now();
-    expect(router.replace).not.toHaveBeenCalled();
-    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1));
+    expect(replaceState).not.toHaveBeenCalled();
+    await waitFor(() => expect(replaceState).toHaveBeenCalledTimes(1));
     expect(performance.now() - typedAt).toBeGreaterThanOrEqual(250);
-    expect(router.replace).toHaveBeenLastCalledWith("/app?q=mi", { scroll: false });
+    expect(lastHref()).toBe("/app?q=mi");
     await waitFor(() =>
       expect(api.list).toHaveBeenCalledWith(
         expect.objectContaining({ q: "mi" }),
@@ -163,10 +181,10 @@ describe("NoteList", () => {
     started = performance.now();
     await userEvent.type(box, "lk");
     typedAt = performance.now();
-    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(replaceState).toHaveBeenCalledTimes(2));
     expect(performance.now() - typedAt).toBeGreaterThanOrEqual(250);
     expect(typedAt - started).toBeLessThan(300);
-    expect(router.replace).toHaveBeenLastCalledWith("/app?q=milk", { scroll: false });
+    expect(lastHref()).toBe("/app?q=milk");
 
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
@@ -190,9 +208,9 @@ describe("NoteList", () => {
     renderList();
     const sort = await screen.findByRole("combobox", { name: "Sort by" });
     await userEvent.selectOptions(sort, "title");
-    expect(router.replace).toHaveBeenLastCalledWith("/app?sort=title", { scroll: false });
+    expect(lastHref()).toBe("/app?sort=title");
     await userEvent.click(screen.getByRole("button", { name: "Descending order" }));
-    expect(router.replace).toHaveBeenLastCalledWith("/app?sort=title&order=asc", { scroll: false });
+    expect(lastHref()).toBe("/app?sort=title&order=asc");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "title", order: "asc" }),
@@ -226,7 +244,7 @@ describe("NoteList", () => {
       expect.anything(),
     );
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    expect(router.replace).toHaveBeenLastCalledWith("/app", { scroll: false });
+    expect(lastHref()).toBe("/app");
   });
 
   it("loads the next page with the cursor", async () => {
@@ -269,28 +287,35 @@ describe("NoteList", () => {
     vi.unstubAllGlobals();
   });
 
-  it("a late URL update from an earlier push doesn't overwrite newer typing", async () => {
-    // router.replace lands only when the test says so (a slow server render).
-    const landings: (() => void)[] = [];
-    const slow = (href: string) => {
-      landings.push(() => {
-        url.search = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
-        url.listeners.forEach((l) => l());
-      });
-    };
-    // "Once" each, so the next tests get the immediate URL update back.
-    router.replace.mockImplementationOnce(slow).mockImplementationOnce(slow);
+  it("a sort change mid-search keeps the typed text; blank typing isn't wiped", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    // Typed, then the sort changed before the 300 ms passed: both reach the URL.
     await userEvent.type(box, "abc");
-    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1));
-    await userEvent.type(box, "d");
-    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(2));
-    act(() => landings[0]!()); // "abc" arrives after "abcd" was typed and pushed
-    expect(box).toHaveValue("abcd");
-    act(() => landings[1]!());
-    expect(box).toHaveValue("abcd");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "title");
+    expect(lastHref()).toBe("/app?q=abc&sort=title");
+    expect(box).toHaveValue("abc");
+
+    // Only spaces: the URL drops q, but the box keeps what was typed.
+    await userEvent.clear(box);
+    await userEvent.type(box, " ");
+    await waitFor(() => expect(lastHref()).toBe("/app?sort=title"));
+    await userEvent.type(box, "foo");
+    expect(box).toHaveValue(" foo");
+    await waitFor(() => expect(lastHref()).toBe("/app?q=+foo&sort=title"));
+  });
+
+  it("Back/Forward or a link to another q shows it in the box", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "x");
+    await waitFor(() => expect(lastHref()).toBe("/app?q=x"));
+    navigate("/app?q=older");
+    expect(box).toHaveValue("older");
+    navigate("/app");
+    expect(box).toHaveValue("");
   });
 
   it("a filter tag that no longer exists is named as deleted", async () => {

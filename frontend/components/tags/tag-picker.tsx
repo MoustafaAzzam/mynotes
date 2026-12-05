@@ -21,9 +21,18 @@ import { cn } from "@/lib/utils";
 /** Server cap on tags per note (contract `NoteSave.tag_ids` maxItems). */
 export const NOTE_TAGS_MAX = 50;
 
-/** Compare names the way the server does: NFC, whitespace collapsed, trimmed, lowercase. */
+/**
+ * Close to the server's `normalized_name`: NFC, whitespace collapsed, trimmed, lowercase. Only a
+ * hint for showing Create; the server decides (409 is still handled). Lowercasing goes per
+ * character because JS lowercases a final Σ by context and Postgres doesn't; U+FEFF is not
+ * whitespace on the server.
+ */
 function comparable(name: string): string {
-  return name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+  const collapsed = name
+    .normalize("NFC")
+    .replace(/[^\S\uFEFF]+/g, " ")
+    .trim();
+  return Array.from(collapsed, (c) => c.toLowerCase()).join("");
 }
 
 export function TagPicker({
@@ -49,6 +58,10 @@ export function TagPicker({
   const create = useMutation({
     mutationFn: (name: string) => tagsApi.create(name),
     onSuccess: (tag) => {
+      // Into the cache first, so the new chip isn't shown as a deleted tag until the refetch.
+      queryClient.setQueryData<Tag[]>(tagKeys.all, (list) =>
+        list && !list.some((t) => t.id === tag.id) ? [...list, tag] : list,
+      );
       void queryClient.invalidateQueries({ queryKey: tagKeys.all });
       toast.success(`Tag “${tag.name}” created`);
       if (value.length < NOTE_TAGS_MAX) onChange([...value, tag.id]);

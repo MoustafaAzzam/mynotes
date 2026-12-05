@@ -21,6 +21,7 @@ import { useCallback, useMemo, useReducer, useRef } from "react";
 
 import { ApiError } from "@/lib/api/client";
 import { type Note, noteKeys, notesApi } from "@/lib/api/notes";
+import { tagKeys } from "@/lib/api/tags";
 import type { NoteColor } from "@/lib/note-colors";
 import { rememberSave, recentSave } from "@/lib/notes/recent-saves";
 import {
@@ -301,6 +302,10 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
         }
       } else if (error.kind === "notFound" && current.noteId && !isMissingTag(error)) {
         dispatch({ type: "deletedElsewhere" });
+      } else if (isMissingTag(error)) {
+        // The tag was deleted elsewhere: reload the tags so the picker marks which one.
+        void queryClient.invalidateQueries({ queryKey: tagKeys.all });
+        dispatch({ type: "failed", error });
       } else if (error.kind === "validation") {
         const errors = fieldErrorsFrom(error);
         // A rejection that can't be shown next to a field still has to be visible.

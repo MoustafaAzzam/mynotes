@@ -41,9 +41,11 @@ _RENAME = text(
     f" returning t.id, t.name, t.created_at, {_NOTE_COUNT}"
 )
 _DELETE = text("delete from app.tags where id = :id and user_id = :user_id returning id")
-_OWNED = text("select id from app.tags where user_id = :user_id and id = any(:ids)").bindparams(
-    bindparam("ids", type_=ARRAY(UUID(as_uuid=True)))
-)
+# `for key share` holds the tags until the saving transaction ends: a concurrent delete waits
+# instead of removing a tag between this check and the note_tags insert (US3 review round 2).
+_OWNED = text(
+    "select id from app.tags where user_id = :user_id and id = any(:ids) order by id for key share"
+).bindparams(bindparam("ids", type_=ARRAY(UUID(as_uuid=True))))
 
 
 class DuplicateName(Exception):
