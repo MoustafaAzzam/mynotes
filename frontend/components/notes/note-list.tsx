@@ -10,22 +10,16 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  type ListChange,
-  ListControls,
-  liveListView,
-  SEARCH_DEBOUNCE_MS,
-  urlQ,
-  writeListUrl,
-} from "@/components/notes/list-controls";
+import { ListControls, SEARCH_DEBOUNCE_MS } from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
 import { type NoteSummary, noteKeys, notesApi } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
 import { listHref, listParamsOf, readListView } from "@/lib/notes/list-params";
+import { rememberedSearch, rememberSearch } from "@/lib/notes/search-memory";
 import { trimPy } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
@@ -116,83 +110,29 @@ export function NoteList() {
   const searchKey = search.toString();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `searchKey` is the content of `search`
   const view = useMemo(() => readListView(search), [searchKey]);
-  // The search box decides the request: typing applies after 300 ms of quiet (FR-SEARCH-01),
-  // Enter or leaving the box at once. The address takes the text only when the user commits
-  // it (Enter, leaving the box, a press elsewhere, a sort or filter change), synchronously in
-  // that event, so no write can land during a later navigation. An address feeds the box
-  // only from outside: when its q differs from the last one committed, or after Back/Forward.
-  // There is no write tracking to get wrong (US3 review, rounds 1–9).
-  const [text, setText] = useState(view.q);
-  const [requestQ, setRequestQ] = useState(trimPy(view.q));
-  const committedQ = useRef(view.q);
-  // The q of the address last accepted. Until a commit arrives, the address still shows the
-  // previous q: that is not a change from outside (it would redraw the old results mid-click).
-  const acceptedQ = useRef(view.q);
-  const restored = useRef(false); // set by popstate: the arriving address wins
-  const isFromOutside = (q: string) =>
-    restored.current || (q !== acceptedQ.current && q !== committedQ.current);
-
-  useEffect(() => {
-    const onPopState = () => {
-      restored.current = true;
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-
-  // Before paint and before the list query subscribes, so no request pairs the old text with
-  // the arriving sort or filter.
-  const href = listHref(view);
-  useLayoutEffect(() => {
-    const outside = isFromOutside(view.q);
-    acceptedQ.current = view.q;
-    if (!outside) return;
-    restored.current = false;
-    committedQ.current = view.q;
-    setText(view.q);
-    setRequestQ(trimPy(view.q));
-  }, [href, view.q]);
-
-  const onText = (value: string) => setText(value);
+  // The search text lives in the box, not the address, and is remembered for the tab. Typing
+  // searches after 300 ms of quiet (FR-SEARCH-01), Enter or clearing at once.
+  const [text, setText] = useState(rememberedSearch);
+  const [requestQ, setRequestQ] = useState(() => trimPy(rememberedSearch()));
+  const onText = (value: string) => {
+    setText(value);
+    rememberSearch(value);
+  };
+  const onSubmit = () => setRequestQ(trimPy(text));
+  const clearSearch = () => {
+    onText("");
+    setRequestQ("");
+  };
   useEffect(() => {
     const q = trimPy(text);
     if (!q) {
-      setRequestQ(""); // clearing applies at once
+      setRequestQ("");
       return;
     }
     const timer = window.setTimeout(() => setRequestQ(q), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [text]);
-
-  const textNow = useRef(text);
-  textNow.current = text;
-  const commit = useCallback((change: ListChange = {}) => {
-    const q = textNow.current;
-    committedQ.current = urlQ(q);
-    setRequestQ(trimPy(q)); // Enter and every control apply the text at once
-    writeListUrl((live) => ({ q, ...(typeof change === "function" ? change(live) : change) }));
-  }, []);
-
-  // A press or click anywhere else first writes the box's text, even where it doesn't take
-  // focus from the box (iOS taps, middle-click, screen readers' synthetic clicks).
-  useEffect(() => {
-    const beforePress = (event: Event) => {
-      const target = event.target as Element | null;
-      if (target?.closest?.('input[type="search"]')) return;
-      if (urlQ(textNow.current) !== liveListView().q) commit();
-    };
-    document.addEventListener("pointerdown", beforePress, true);
-    document.addEventListener("click", beforePress, true);
-    return () => {
-      document.removeEventListener("pointerdown", beforePress, true);
-      document.removeEventListener("click", beforePress, true);
-    };
-  }, [commit]);
-  // Decided during render too: React runs the query's pending effects before a layout-effect
-  // update, so an arriving address must never be paired with the old text, even for one render.
-  const fromOutside = isFromOutside(view.q);
-  const effectiveQ = fromOutside ? trimPy(view.q) : requestQ;
-  const params = useMemo(() => ({ ...listParamsOf(view), q: effectiveQ }), [view, effectiveQ]);
+  const params = useMemo(() => listParamsOf(view, requestQ), [view, requestQ]);
 
   const query = useInfiniteQuery({
     queryKey: noteKeys.listOf(params),
@@ -254,7 +194,13 @@ export function NoteList() {
       {/* Hidden only in the true empty state: unmounting while a new search loads would drop
           the box's focus and typing (US3 review round 2). */}
       {!(query.isSuccess && shown === 0 && !filtered) && (
-        <ListControls view={view} tagName={tagName} text={text} onText={onText} onCommit={commit} />
+        <ListControls
+          view={view}
+          tagName={tagName}
+          text={text}
+          onText={onText}
+          onSubmit={onSubmit}
+        />
       )}
 
       {query.isPending && (
@@ -295,7 +241,7 @@ export function NoteList() {
             {params.q ? `No notes match “${params.q}”` : "No notes match this filter"}
           </p>
           <Button variant="outline" asChild>
-            <Link href={listHref({ sort: view.sort, order: view.order })}>
+            <Link href={listHref({ sort: view.sort, order: view.order })} onClick={clearSearch}>
               Clear search and filter
             </Link>
           </Button>

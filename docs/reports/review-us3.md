@@ -215,6 +215,30 @@ Next.js's interim re-render ("while a commit is on its way…", fails without th
 - Frontend: 216 unit tests passing; lint and typecheck clean.
 - E2E: 120/120.
 
-## Round 10
+## Round 10: 3 important, 2 nits — owner decision: search text leaves the URL
 
-Pending: a re-review of the round-9 design.
+Round 10 again found only search-to-address races: a same-address popstate pinned the request,
+a commit batched with a link navigation, and the click commit closed the sidebar drawer. Every
+important finding since round 3 came from keeping typed text in the address, which Next.js
+treats as navigation. The owner chose (2026-12-05) to keep the search text out of the URL.
+Research R21 is amended.
+
+- **In the address**: tag filter, sort, order and the pinned view. They are written in place,
+  inside the control's own event, built over the live address.
+- **Not in the address**: the search text. It stays in the box and is remembered for the tab
+  (`lib/notes/search-memory.ts`), so opening a note and coming back keeps it. A reload or a
+  shared link starts without it, and `q` in an old link is ignored. Typing searches after
+  300 ms (the older request aborted), Enter at once, clearing at once; "Clear search and
+  filter" empties the box.
+- **Removed**: the commit-on-blur/press logic, outside-address detection, popstate handling,
+  the click/pointerdown listeners, and the tag link's click-time href. Round 10's findings all
+  concern removed code.
+
+**Results**:
+- Frontend: 205 unit tests passing; lint and typecheck clean.
+- E2E: 120/120. The journeys now check that the search survives opening a note and Back, and
+  that a reload keeps the sort but not the search.
+
+## Round 11
+
+Pending: a review of the simplified design.

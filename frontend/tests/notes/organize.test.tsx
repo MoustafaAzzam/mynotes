@@ -13,6 +13,7 @@ import { NoteList } from "@/components/notes/note-list";
 import { ApiError } from "@/lib/api/client";
 import type { NotePage, NoteSummary } from "@/lib/api/notes";
 import { listHref, readListView } from "@/lib/notes/list-params";
+import { rememberSearch } from "@/lib/notes/search-memory";
 
 const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), create: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/api/notes", () => ({
@@ -100,6 +101,7 @@ const lastHref = () => replaceState.mock.lastCall?.[2];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  rememberSearch(""); // the tab's remembered search: none carried over between tests
   url.search = "";
   const real = window.history.replaceState.bind(window.history);
   real(null, "", "/app");
@@ -120,13 +122,13 @@ afterEach(() => {
 });
 
 describe("URL list state", () => {
-  it("reads and writes q, tag, sort, order and the pinned view; defaults are dropped", () => {
+  it("reads and writes tag, sort, order and the pinned view; q is never in the URL", () => {
     const tag = "7a000000-0000-4000-8000-000000000001";
     const view = readListView(
       new URLSearchParams(`q=milk&tag=${tag}&sort=title&order=asc&view=pinned`),
     );
-    expect(view).toEqual({ q: "milk", tagId: tag, sort: "title", order: "asc", pinnedOnly: true });
-    expect(listHref(view)).toBe(`/app?q=milk&tag=${tag}&sort=title&order=asc&view=pinned`);
+    expect(view).toEqual({ tagId: tag, sort: "title", order: "asc", pinnedOnly: true });
+    expect(listHref(view)).toBe(`/app?tag=${tag}&sort=title&order=asc&view=pinned`);
     expect(listHref({ sort: "updated_at", order: "desc" })).toBe("/app");
     expect(readListView(new URLSearchParams("sort=color&order=up&tag=x"))).toMatchObject({
       sort: "updated_at",
@@ -134,9 +136,7 @@ describe("URL list state", () => {
       tagId: null,
     });
   });
-});
 
-describe("NoteList", () => {
   it("shows the pinned group first, with display-only pin, color and tags", async () => {
     api.list.mockResolvedValue(
       page([
@@ -157,7 +157,7 @@ describe("NoteList", () => {
     expect(screen.queryByRole("button", { name: /pin/i })).not.toBeInTheDocument();
   });
 
-  it("typing searches after 300 ms without touching the address; Enter writes it", async () => {
+  it("typing searches after 300 ms and never touches the address; Enter searches at once", async () => {
     const signals: AbortSignal[] = [];
     api.list.mockImplementation((params: { q: string }, _cursor: null, signal: AbortSignal) => {
       signals.push(signal);
@@ -171,7 +171,6 @@ describe("NoteList", () => {
     await userEvent.type(box, "mi");
     const typedAt = performance.now();
     expect(api.list).toHaveBeenCalledTimes(1);
-    // One request, at least 300 ms after the last key; the address is untouched while typing.
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ q: "mi" }),
@@ -181,7 +180,6 @@ describe("NoteList", () => {
     );
     expect(performance.now() - typedAt).toBeGreaterThanOrEqual(250);
     expect(api.list).toHaveBeenCalledTimes(2);
-    expect(replaceState).not.toHaveBeenCalled();
 
     await userEvent.type(box, "lk");
     await waitFor(() =>
@@ -193,12 +191,20 @@ describe("NoteList", () => {
     );
     expect(api.list).toHaveBeenCalledTimes(3); // not one per key
     await waitFor(() => expect(signals[1]?.aborted).toBe(true)); // "mi" was aborted
-    expect(replaceState).not.toHaveBeenCalled();
 
-    // Enter (or leaving the box) writes it, once.
+    // Enter searches without the wait.
+    await userEvent.type(box, "y");
+    const before = performance.now();
     await userEvent.keyboard("{Enter}");
-    expect(lastHref()).toBe("/app?q=milk");
-    expect(replaceState).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "milky" }),
+        null,
+        expect.anything(),
+      ),
+    );
+    expect(performance.now() - before).toBeLessThan(250);
+    expect(replaceState).not.toHaveBeenCalled(); // the search is never in the address
   });
 
   it("changes sort and order through the URL", async () => {
@@ -218,18 +224,22 @@ describe("NoteList", () => {
     );
   });
 
-  it("says when nothing matches and offers to clear", async () => {
-    window.history.pushState(null, "", "/app?q=zebra");
-    url.search = "q=zebra";
-    api.list.mockResolvedValue(page([]));
+  it("says when nothing matches; Clear search and filter empties the box", async () => {
+    api.list.mockImplementation((params: { q: string }) =>
+      Promise.resolve(params.q ? page([]) : page([summary(1)])),
+    );
     renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "zebra{Enter}");
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("No notes match “zebra”");
-    expect(within(status).getByRole("link", { name: "Clear search and filter" })).toHaveAttribute(
-      "href",
-      "/app",
-    );
+    const clear = within(status).getByRole("link", { name: "Clear search and filter" });
+    expect(clear).toHaveAttribute("href", "/app");
     expect(screen.queryByText("No notes yet")).not.toBeInTheDocument();
+    clear.addEventListener("click", (e) => e.preventDefault()); // no navigation in jsdom
+    await userEvent.click(clear);
+    expect(box).toHaveValue("");
+    expect(await screen.findByText("Note 1")).toBeInTheDocument();
   });
 
   it("shows the tag filter by name and keeps it in the list request", async () => {
@@ -287,184 +297,66 @@ describe("NoteList", () => {
     vi.unstubAllGlobals();
   });
 
-  it("a sort change mid-search keeps the typed text; blank typing isn't wiped", async () => {
+  it("sort and filter changes keep the search; only they reach the address", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    // Typed, then the sort changed at once: both reach the address and the request.
-    await userEvent.type(box, "abc");
+    await userEvent.type(box, "abc{Enter}");
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "title");
-    await waitFor(() => expect(lastHref()).toBe("/app?q=abc&sort=title"));
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: "abc", sort: "title" }),
-      null,
-      expect.anything(),
-    );
-    expect(box).toHaveValue("abc");
-
-    // Only spaces: the address drops q, but the box keeps what was typed.
-    await userEvent.clear(box);
-    await userEvent.type(box, " ");
-    await userEvent.keyboard("{Enter}");
     expect(lastHref()).toBe("/app?sort=title");
-    await userEvent.type(box, "foo");
-    expect(box).toHaveValue(" foo");
-    await userEvent.keyboard("{Enter}");
-    expect(lastHref()).toBe("/app?q=+foo&sort=title");
-  });
-
-  it("Back/Forward or a link to another q shows it in the box", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "x{Enter}");
-    expect(lastHref()).toBe("/app?q=x");
-    navigate("/app?q=older");
-    expect(box).toHaveValue("older");
-    navigate("/app");
-    expect(box).toHaveValue("");
-  });
-
-  it("leaving the box writes the search before anything else happens", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "abcdef");
-    expect(replaceState).not.toHaveBeenCalled(); // no writes while typing
-    // Pressing on a link moves focus first: the box writes its text before the click.
-    const link = document.body.appendChild(document.createElement("a"));
-    link.href = "/app/notes/1";
-    link.addEventListener("click", (e) => e.preventDefault());
-    await userEvent.click(link);
-    expect(lastHref()).toBe("/app?q=abcdef");
-    expect(replaceState).toHaveBeenCalledTimes(1);
-    link.remove();
-  });
-
-  it("Back or a link to another search loads it at once (only typing waits)", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    await screen.findByRole("searchbox", { name: "Search notes" });
-    const before = performance.now();
-    navigate("/app?q=older");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ q: "older" }),
+        expect.objectContaining({ q: "abc", sort: "title" }),
         null,
         expect.anything(),
       ),
     );
-    expect(performance.now() - before).toBeLessThan(250);
+    navigate("/app?view=pinned&sort=title"); // e.g. the sidebar's Pinned link
+    expect(box).toHaveValue("abc");
   });
 
-  it("clearing the Pinned filter right after typing searches the typed text at once", async () => {
-    window.history.pushState(null, "", "/app?view=pinned");
-    url.search = "view=pinned";
-    api.list.mockResolvedValue(page([summary(1, { is_pinned: true })]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "abc");
-    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    const before = performance.now();
-    await waitFor(() =>
-      expect(api.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ q: "abc" }),
-        null,
-        expect.anything(),
-      ),
-    );
-    expect(performance.now() - before).toBeLessThan(250);
-  });
-
-  it("an address change from outside replaces the typed text", async () => {
+  it("the search is remembered when leaving the list and coming back", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
+    const first = renderList();
+    await userEvent.type(await screen.findByRole("searchbox", { name: "Search notes" }), "kept");
+    first.unmount(); // e.g. opening a note
     renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "abc");
-    fireEvent.pointerDown(document.body); // pressing the sidebar's Pinned link commits first
-    navigate("/app?view=pinned"); // then the link navigates
-    expect(box).toHaveValue("");
-    navigate("/app?q=%20%20"); // whitespace only is no search, and is not rewritten
-    expect(box).toHaveValue("");
-  });
-
-  it("a link back to an earlier address (Clear search) resets the box and the request", async () => {
-    api.list.mockImplementation((params: { q: string }) =>
-      Promise.resolve(params.q ? page([]) : page([summary(1)])),
-    );
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "zebra");
-    fireEvent.pointerDown(document.body); // the press on the link writes the search first
-    expect(lastHref()).toBe("/app?q=zebra");
-    navigate("/app"); // the link's own navigation, to the address the list started on
-    expect(box).toHaveValue("");
+    expect(await screen.findByRole("searchbox", { name: "Search notes" })).toHaveValue("kept");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ q: "" }),
+        expect.objectContaining({ q: "kept" }),
         null,
         expect.anything(),
       ),
     );
   });
 
-  it("Back never pairs the old search with the new sort", async () => {
-    window.history.pushState(null, "", "/app?q=foo&sort=title");
-    url.search = "q=foo&sort=title";
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    await screen.findByRole("searchbox", { name: "Search notes" });
-    navigate("/app?q=bar");
-    await waitFor(() =>
-      expect(api.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ q: "bar", sort: "updated_at" }),
-        null,
-        expect.anything(),
-      ),
-    );
-    for (const [params] of api.list.mock.calls) {
-      expect(params).not.toMatchObject({ q: "foo", sort: "updated_at" });
-    }
-  });
-
-  it("a press elsewhere writes the search even when the box keeps focus", async () => {
+  it("the Enter that confirms an IME composition doesn't search early", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "tap");
-    expect(box).toHaveFocus();
-    fireEvent.pointerDown(document.body); // e.g. iOS: a tap on a link doesn't blur the box
-    expect(lastHref()).toBe("/app?q=tap");
-  });
-
-  it("the Enter that confirms an IME composition doesn't submit", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
     await userEvent.type(box, "nihon");
     fireEvent.keyDown(box, { key: "Enter", isComposing: true });
-    expect(replaceState).not.toHaveBeenCalled();
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(lastHref()).toBe("/app?q=nihon");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(api.list).toHaveBeenCalledTimes(1); // still waiting for the 300 ms
   });
 
-  it("toggling the order back and forth never hides a later outside address", async () => {
+  it("two quick order clicks are two toggles", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await screen.findByRole("searchbox", { name: "Search notes" });
     await userEvent.click(screen.getByRole("button", { name: "Descending order" }));
+    expect(lastHref()).toBe("/app?order=asc");
     await userEvent.click(screen.getByRole("button", { name: "Ascending order" }));
     expect(lastHref()).toBe("/app");
-    navigate("/app?order=asc&q=new");
-    expect(box).toHaveValue("new");
   });
 
-  it("clearing the box after a committed search shows everything", async () => {
+  it("clearing the box shows everything at once", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
     await userEvent.type(box, "foo{Enter}");
-    expect(lastHref()).toBe("/app?q=foo");
     await userEvent.clear(box);
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith(
@@ -473,76 +365,6 @@ describe("NoteList", () => {
         expect.anything(),
       ),
     );
-  });
-
-  it("Enter applies the search at once, even when the address doesn't change", async () => {
-    window.history.pushState(null, "", "/app?q=foo");
-    url.search = "q=foo";
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.clear(box);
-    await userEvent.type(box, "foo");
-    const before = performance.now();
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(api.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ q: "foo" }),
-        null,
-        expect.anything(),
-      ),
-    );
-    expect(performance.now() - before).toBeLessThan(250);
-  });
-
-  it("Safari's IME-confirming Enter (keyCode 229) doesn't submit", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "nihon");
-    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
-    expect(replaceState).not.toHaveBeenCalled();
-  });
-
-  it("a click without a press (screen readers) also writes the search first", async () => {
-    api.list.mockResolvedValue(page([summary(1)]));
-    renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.type(box, "sr");
-    fireEvent.click(document.body);
-    expect(lastHref()).toBe("/app?q=sr");
-  });
-
-  it("while a commit is on its way, the old address doesn't redraw the old results", async () => {
-    window.history.pushState(null, "", "/app?q=budget");
-    url.search = "q=budget";
-    api.list.mockImplementation((params: { q: string }) =>
-      Promise.resolve(params.q === "zebra" ? page([]) : page([summary(1)])),
-    );
-    const { rerender } = renderList();
-    const box = await screen.findByRole("searchbox", { name: "Search notes" });
-    await userEvent.clear(box);
-    await userEvent.type(box, "zebra");
-    expect(await screen.findByText("No notes match “zebra”")).toBeInTheDocument();
-    // Next.js applies the written address a moment later (a transition): hold it back.
-    let land: () => void = () => undefined;
-    replaceState.mockImplementationOnce((_s, _u, href) => {
-      land = () => {
-        url.search = String(href).split("?")[1] ?? "";
-        act(() => url.listeners.forEach((l) => l()));
-      };
-    });
-    fireEvent.pointerDown(document.body); // e.g. the press on "Clear search and filter"
-    rerender(<NoteList />); // Next.js re-renders (the transition) before the address arrives
-    // The "No notes match" state (and its link under the pointer) must stay.
-    expect(screen.getByText("No notes match “zebra”")).toBeInTheDocument();
-    expect(api.list).not.toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: "budget" }),
-      null,
-      expect.anything(),
-    );
-    land();
-    expect(box).toHaveValue("zebra");
   });
 
   it("Try again after a rejected cursor (422) starts the list over", async () => {

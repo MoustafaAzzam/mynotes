@@ -88,23 +88,29 @@ test("US3 organize: pin, color and tags save only with Save; search, sort and ta
   await expect(titlesIn(page, "Notes")).toHaveText(["Bravo groceries", "Alpha project"]);
   await expect(titlesIn(page, "Pinned notes")).toHaveText(["Charlie trip"]);
 
-  // Search a body word; the URL keeps it across a reload.
-  await page.getByRole("searchbox", { name: "Search notes" }).fill("budget");
-  await expect(titlesIn(page, "Notes")).toHaveText(["Alpha project"]); // searched while typing
-  await page.keyboard.press("Enter"); // and Enter puts it in the address
-  await expect(page).toHaveURL(/q=budget/);
+  // Search a body word. The search stays in the box (never the address): it survives opening a
+  // note and coming back, while the sort, which is in the address, survives a reload.
+  const search = page.getByRole("searchbox", { name: "Search notes" });
+  await search.fill("budget");
   await expect(titlesIn(page, "Notes")).toHaveText(["Alpha project"]);
   await expect(page.getByRole("list", { name: "Pinned notes" })).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole("searchbox", { name: "Search notes" })).toHaveValue("budget");
+  await expect(page).not.toHaveURL(/q=/);
+  await page.getByRole("link", { name: /Alpha project/ }).click();
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Alpha project");
+  await page.goBack();
+  await expect(search).toHaveValue("budget");
   await expect(titlesIn(page, "Notes")).toHaveText(["Alpha project"]);
+  await page.reload();
+  await expect(search).toHaveValue("");
+  await expect(page).toHaveURL(/sort=title/);
 
-  await page.getByRole("searchbox", { name: "Search notes" }).fill("zebra");
+  await search.fill("zebra");
   await expect(page.getByRole("status").filter({ hasText: "No notes match" })).toContainText(
     "No notes match “zebra”",
   );
   await page.getByRole("link", { name: "Clear search and filter" }).click();
-  await expect(page).not.toHaveURL(/q=/);
+  await expect(search).toHaveValue("");
+  await expect(titlesIn(page, "Notes")).toHaveCount(2);
 
   // Filter by tag from the sidebar.
   const panel = await sidebar(page);
@@ -169,8 +175,6 @@ test("US3 Arabic search: plain matching in any script, right-to-left titles", as
     ["meet", ["Meeting ملخص"]],
   ] as const) {
     await search.fill(query);
-    await search.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent(query)}`));
     await expect(titlesIn(page, "Notes")).toHaveText([...expected]);
   }
   // Plain matching: without the diacritics, "مراجعة" does not match "مُرَاجَعَة".
@@ -194,6 +198,8 @@ test("US3 isolation: another account's notes never appear in its list or search"
 
   await newAccount(page, "isoB", info.project.name);
   await expect(page.getByRole("heading", { name: "No notes yet" })).toBeVisible();
-  await page.goto("/app?q=budget");
+  await createNote(page, "Mine only", "nothing secret");
+  await page.goto("/app");
+  await page.getByRole("searchbox", { name: "Search notes" }).fill("budget");
   await expect(page.getByRole("status").filter({ hasText: "No notes match" })).toBeVisible();
 });

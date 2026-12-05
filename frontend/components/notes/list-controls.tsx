@@ -2,9 +2,10 @@
 
 /**
  * Search, sort and active-filter controls for the notes list (T093; FR-SEARCH-01, FR-SORT-*;
- * research R21). The state lives in the URL query, so it survives navigation and reloads.
- * Typing changes the request after 300 ms of quiet (the older request is aborted); the address
- * takes the text on Enter, on leaving the box, or with a sort or filter change.
+ * research R21). Sort, order and filters live in the URL query, so they survive navigation and
+ * reloads. The search text stays in the box: typing searches after 300 ms of quiet (the older
+ * request is aborted), Enter at once. It never touches the address (owner decision after the
+ * US3 review, 2026-12-05), which removes every race between typing and navigation.
  */
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
 import { useId } from "react";
@@ -13,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { NoteSort } from "@/lib/api/notes";
 import { listHref, type ListView, QUERY_MAX, readListView } from "@/lib/notes/list-params";
-import { trimPy } from "@/lib/text";
 
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -23,41 +23,19 @@ const SORT_LABELS: Record<NoteSort, string> = {
   title: "Title",
 };
 
-/** The list as the address shows it now (writes are synchronous). */
-export function liveListView(): ListView {
-  return readListView(new URLSearchParams(window.location.search));
-}
-
-/** A change to the list, or a function of the current list (e.g. toggling the order). */
-export type ListChange = Partial<ListView> | ((live: ListView) => Partial<ListView>);
-
 /**
- * Writes the list address in place, synchronously, inside the user's own event (Enter,
- * leaving the box, a press elsewhere, a sort or filter control). `/app` renders nothing from
- * its query on the server, and Next.js syncs `useSearchParams` with the History API. There
- * are no delayed or repeated writes: Next.js treats `replaceState` as a navigation that
- * cancels one still loading, and browsers limit how often it may run (US3 review, rounds
- * 1–8). Returns the address asked for, or null when there is nothing to write.
+ * Writes the list settings to the address in place, inside the user's own event (a sort,
+ * order or filter control). `/app` renders nothing from its query on the server, and Next.js
+ * syncs `useSearchParams` with the History API. `change` is applied over the live address, so
+ * two quick clicks are two changes.
  */
-export function writeListUrl(change: ListChange): string | null {
-  if (window.location.pathname !== "/app") return null;
-  const live = liveListView();
-  const resolved = typeof change === "function" ? change(live) : change;
-  const next = listHref({ ...live, ...resolved, q: urlQ(resolved.q ?? live.q) });
-  if (next === listHref(live)) return null;
-  try {
+export function writeListUrl(change: (live: ListView) => Partial<ListView>): void {
+  if (window.location.pathname !== "/app") return;
+  const live = readListView(new URLSearchParams(window.location.search));
+  const next = listHref({ ...live, ...change(live) });
+  if (next !== window.location.pathname + window.location.search) {
     window.history.replaceState(null, "", next);
-  } catch {
-    // Refused (browser rate limit). Writes happen once per user action, so the limit
-    // (~100 per 10 s in Safari) isn't reachable in practice; the next action writes again.
-    return null;
   }
-  return next;
-}
-
-/** The `q` the URL shows for this text (blank text is dropped, long text cut at 200). */
-export function urlQ(text: string): string {
-  return trimPy(text) ? [...text].slice(0, QUERY_MAX).join("") : "";
 }
 
 export function ListControls({
@@ -65,21 +43,21 @@ export function ListControls({
   tagName,
   text,
   onText,
-  onCommit,
+  onSubmit,
 }: {
   view: ListView;
   tagName: string | null;
   /** The search box's text (owned by the list). */
   text: string;
   onText: (text: string) => void;
-  /** Write the box's text, plus this change, to the address. */
-  onCommit: (change?: ListChange) => void;
+  /** Enter: search now, without the 300 ms wait. */
+  onSubmit: () => void;
 }) {
   const searchId = useId();
   const sortId = useId();
-  const setSort = (sort: NoteSort) => onCommit({ sort });
-  // From the list as last asked for, so two quick clicks are two toggles.
-  const toggleOrder = () => onCommit((live) => ({ order: live.order === "asc" ? "desc" : "asc" }));
+  const setSort = (sort: NoteSort) => writeListUrl(() => ({ sort }));
+  const toggleOrder = () =>
+    writeListUrl((live) => ({ order: live.order === "asc" ? "desc" : "asc" }));
 
   return (
     <div className="grid gap-2">
@@ -100,12 +78,9 @@ export function ListControls({
             maxLength={QUERY_MAX}
             placeholder="Search notes"
             onChange={(e) => onText(e.target.value)}
-            onBlur={() => onCommit()}
             onKeyDown={(e) => {
-              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese); Safari
-              // reports that one as keyCode 229 after compositionend.
-              const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
-              if (e.key === "Enter" && !composing) onCommit();
+              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese).
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmit();
             }}
             className="ps-8"
           />
@@ -153,7 +128,7 @@ export function ListControls({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => onCommit({ tagId: null, pinnedOnly: false })}
+            onClick={() => writeListUrl(() => ({ tagId: null, pinnedOnly: false }))}
           >
             <X className="size-4" aria-hidden="true" />
             Clear filter

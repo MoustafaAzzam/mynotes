@@ -441,8 +441,11 @@ Alternatives considered. Decisions marked **ADR** are also recorded in `docs/adr
   | `/app/profile` | protected | profile, avatar, email, theme, account deletion |
 
   Tag management (create, rename, delete) is a sidebar panel; there is no separate tags page.
-  List state (`q`, `tag`, `sort`, `order`) lives in the URL query, so it survives navigation
-  and reloads.
+  List state (`tag`, `sort`, `order`, `view=pinned`) lives in the URL query, so it survives
+  navigation and reloads. The search text (`q`) does not: it stays in the search box and is
+  remembered for the tab while the user moves around the app, but a reload or a shared link
+  starts without it. *Amended 2026-12-05 by the owner after the US3 review: keeping typed text
+  in the URL raced with navigation in ten review rounds (docs/reports/review-us3.md).*
 - **Layout**: desktop ≥ 1280 px uses a three-pane layout (sidebar | list | editor). Tablet
   768–1279 px collapses the sidebar into a drawer (list | editor). Mobile < 768 px is a single
   column: the list and `/app/notes/[noteId]` are separate screens with a back button. Touch
