@@ -144,9 +144,15 @@ export function TagManager() {
                 <Link
                   href={listHref({ ...view, tagId: tag.id, pinnedOnly: false })}
                   onClick={(event) => {
-                    // Built at click time: the rendered href can be a write behind the search
-                    // box, which flushes its latest text just before this (US3 review round 6).
-                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey)
+                    // Built at click time from the live address: the search box writes its text
+                    // when it loses focus, just before this click (US3 review rounds 6–7).
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
                       return;
                     if (window.location.pathname !== "/app") return;
                     event.preventDefault();

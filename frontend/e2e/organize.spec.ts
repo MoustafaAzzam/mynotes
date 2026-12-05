@@ -90,6 +90,8 @@ test("US3 organize: pin, color and tags save only with Save; search, sort and ta
 
   // Search a body word; the URL keeps it across a reload.
   await page.getByRole("searchbox", { name: "Search notes" }).fill("budget");
+  await expect(titlesIn(page, "Notes")).toHaveText(["Alpha project"]); // searched while typing
+  await page.keyboard.press("Enter"); // and Enter puts it in the address
   await expect(page).toHaveURL(/q=budget/);
   await expect(titlesIn(page, "Notes")).toHaveText(["Alpha project"]);
   await expect(page.getByRole("list", { name: "Pinned notes" })).toHaveCount(0);
@@ -167,6 +169,7 @@ test("US3 Arabic search: plain matching in any script, right-to-left titles", as
     ["meet", ["Meeting ملخص"]],
   ] as const) {
     await search.fill(query);
+    await search.press("Enter");
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent(query)}`));
     await expect(titlesIn(page, "Notes")).toHaveText([...expected]);
   }

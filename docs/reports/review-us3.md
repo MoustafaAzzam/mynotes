@@ -137,6 +137,36 @@ else came from outside and is shown in the box.
 - Frontend: 208 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 at the first attempt.
 
-## Round 7
+## Round 7: 3 important, 2 pre-existing, 1 nit — design replaced
 
-Pending: a re-review of the round-6 fixes.
+Every important finding since round 3 came from one design choice: writing the search text into
+the address while the user types. Those writes are delayed, throttled or repeated, and they
+interact with browser `replaceState` limits and with Next.js internals. Next's patched
+`replaceState` applies the address before the browser call, and its `HistoryUpdater` calls
+`replaceState` itself on every commit. So the design was replaced instead of patched again:
+
+- **Typing never writes the address.** The list owns the box's text; typing changes only the
+  request, after 300 ms of quiet (the older request is aborted).
+- **The address takes the text when the user commits it:** Enter, leaving the box, or changing
+  the sort or filter. That is one synchronous `replaceState`, inside that user event, applied
+  over the live address. A click on a note or link moves focus first, so the write lands before
+  the click. There are no timers, no throttling, no retries and no write tracking.
+- **An address the list didn't write** (Back, Forward, a link) replaces the text and the
+  request at once.
+- **Sidebar tag links** build their target at click time (Alt+click is left to the browser).
+
+**Deviation (research R21)**: `q` reaches the URL on commit, not on every key. A reload while
+the box still has focus, before Enter, keeps the previous search. Every other control, and Back,
+Forward and reload after a commit, behave as specified. The E2E journeys press Enter before
+checking the address.
+
+All round-7 findings are about the removed writer (timer retry, refused writes, `unseen`
+matching, write budget), except Alt+click (fixed).
+
+**Results**:
+- Frontend: 206 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 at the first attempt.
+
+## Round 8
+
+Pending: a review of the replacement design.
