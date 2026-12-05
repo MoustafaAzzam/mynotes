@@ -255,6 +255,16 @@ Research R21 is amended.
 - Frontend: 208 unit tests passing; lint and typecheck clean.
 - E2E: 120/120.
 
-## Round 12
+## Round 12: no important findings — gate passed (2026-12-05)
 
-Pending: a re-review of the round-11 fixes.
+None of the findings blocks the gate. They are recorded for later:
+
+| # | Severity | Finding | Decision |
+|---|----------|---------|----------|
+| 1 | nit | A sort change within 300 ms of typing can still send two requests in the real app: Next applies the address in a transition, after the text | Accepted: brief, and the final results are right. Revisit with US7 polish |
+| 2 | nit | A session expiry followed by signing back in as the same account forgets the remembered search after leaving the list | Accepted: clearing on every session end is the safe side |
+| 3 | pre-existing | After the browser refuses an address write (Safari rate limit), the list and the address can disagree until reload | Deferred to US7: needs extreme click rates |
+| 4 | pre-existing | "Clear search and filter" adds a duplicate history entry when only the search was active | Deferred to US7 (navigation polish) |
+| 5 | pre-existing | Some Android keyboards send Enter as keyCode 229, so Enter waits the 300 ms | Accepted: the search still runs after 300 ms |
+
+**Verdict**: T095 passed. US3 is complete.

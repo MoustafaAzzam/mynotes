@@ -219,7 +219,7 @@ conflict compare/reapply.
 - [X] T092 [P] [US3] Implement pin toggle and color picker in the editor `frontend/components/editor/note-meta-bar.tsx` (draft fields only; 8 tokens + none; accessible names)
 - [X] T093 [US3] Implement search, sort and filter controls `frontend/components/notes/list-controls.tsx` (URL-synced `q`/`tag`/`sort`/`order`, 300 ms debounce, abort) and infinite list with pinned group in `frontend/components/notes/note-list.tsx` (display-only pin/color indicators; `next_cursor`)
 - [X] T094 [US3] Implement the desktop/tablet sidebar in `frontend/components/layout/sidebar.tsx` (All notes, Pinned, Tags panel, Profile) — research R21
-- [ ] T095 [US3] US3 review: fresh-context `/code-review` (FR-NOTE-09/10, FR-TAG-*, FR-SEARCH-01, FR-SORT-*, FR-PIN-01, FR-LIST-01, FR-SEC-03/04; database-spec §9); report `docs/reports/review-us3.md`; resolve blocking/major
+- [x] T095 [US3] US3 review: fresh-context `/code-review` (FR-NOTE-09/10, FR-TAG-*, FR-SEARCH-01, FR-SORT-*, FR-PIN-01, FR-LIST-01, FR-SEC-03/04; database-spec §9); report `docs/reports/review-us3.md`; resolve blocking/major
 
 **Checkpoint**: US1–US3 work independently.
 
