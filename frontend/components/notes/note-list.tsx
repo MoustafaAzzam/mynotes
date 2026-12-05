@@ -10,15 +10,23 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { NotebookPen, Pin, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ListControls, SEARCH_DEBOUNCE_MS, writeListUrl } from "@/components/notes/list-controls";
+import {
+  type ListChange,
+  ListControls,
+  liveListView,
+  rememberListAddress,
+  SEARCH_DEBOUNCE_MS,
+  urlQ,
+  writeListUrl,
+} from "@/components/notes/list-controls";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
 import { type NoteSummary, noteKeys, notesApi } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
-import { listHref, listParamsOf, type ListView, readListView } from "@/lib/notes/list-params";
+import { listHref, listParamsOf, readListView } from "@/lib/notes/list-params";
 import { trimPy } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
@@ -114,34 +122,68 @@ export function NoteList() {
   // commits it (Enter, leaving the box, or changing the sort or filter), in that event, so no
   // write can land during a later navigation (US3 review, rounds 1–7).
   const [text, setText] = useState(view.q);
-  const [requestQ, setRequestQ] = useState(trimPy(view.q));
-
-  // An address this list didn't write (Back, Forward, a link) is the truth, at once.
   const href = listHref(view);
-  const written = useRef<string[]>([href]);
-  useEffect(() => {
-    if (written.current.includes(href)) return;
-    written.current = [href];
+  // The typed q the request uses, and the address it belongs to. For any other address the
+  // request uses that address's own q, so a q is never paired with another sort or filter.
+  const [typed, setTyped] = useState({ q: trimPy(view.q), href });
+  const requestQ = typed.href === href ? typed.q : trimPy(view.q);
+
+  // Addresses this list wrote that haven't arrived yet, oldest first.
+  const ours = useRef<string[]>([]);
+  // Before paint and before the list query subscribes: an address the list didn't write
+  // (Back, Forward, a link) replaces the text at once (US3 review round 8).
+  useLayoutEffect(() => {
+    const index = ours.current.indexOf(href);
+    if (index >= 0) {
+      ours.current = ours.current.slice(index + 1);
+      return;
+    }
+    ours.current = [];
+    rememberListAddress(href);
     setText(view.q);
-    setRequestQ(trimPy(view.q));
+    setTyped({ q: trimPy(view.q), href });
   }, [href, view.q]);
 
+  const hrefNow = useRef(href);
+  hrefNow.current = href;
   const onText = (value: string) => setText(value);
   useEffect(() => {
     const q = trimPy(text);
     if (!q) {
-      setRequestQ(""); // clearing applies at once
+      setTyped({ q: "", href: hrefNow.current }); // clearing applies at once
       return;
     }
-    const timer = window.setTimeout(() => setRequestQ(q), SEARCH_DEBOUNCE_MS);
+    const timer = window.setTimeout(
+      () => setTyped({ q, href: hrefNow.current }),
+      SEARCH_DEBOUNCE_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [text]);
 
-  const commit = (change: Partial<ListView> = {}) => {
-    const next = writeListUrl({ q: text, ...change });
-    if (next) written.current = [...written.current.slice(-3), next];
-    setRequestQ(trimPy(text)); // with a new sort or filter, never the previous text
-  };
+  const textNow = useRef(text);
+  textNow.current = text;
+  const commit = useCallback((change: ListChange = {}) => {
+    const q = textNow.current;
+    const next = writeListUrl((live) => ({
+      q,
+      ...(typeof change === "function" ? change(live) : change),
+    }));
+    if (!next) return;
+    ours.current.push(next);
+    setTyped({ q: trimPy(q), href: next });
+  }, []);
+
+  // A press anywhere else first writes the box's text, even where it doesn't take focus from
+  // the box (e.g. a tap on iOS, a middle-click), so a link or tag keeps the search.
+  useEffect(() => {
+    const beforePress = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('input[type="search"]')) return;
+      if (urlQ(textNow.current) !== liveListView().q) commit();
+    };
+    document.addEventListener("pointerdown", beforePress, true);
+    return () => document.removeEventListener("pointerdown", beforePress, true);
+  }, [commit]);
   const params = useMemo(() => ({ ...listParamsOf(view), q: requestQ }), [view, requestQ]);
 
   const query = useInfiniteQuery({

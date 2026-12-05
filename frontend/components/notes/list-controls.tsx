@@ -24,29 +24,54 @@ const SORT_LABELS: Record<NoteSort, string> = {
 };
 
 /**
- * Writes the list address in place, synchronously, inside the user's own event (Enter,
- * leaving the box, a sort or filter control). `/app` renders nothing from its query on the
- * server, and Next.js syncs `useSearchParams` with the History API. There are no delayed or
- * repeated writes: Next.js treats `replaceState` as a navigation that cancels one still
- * loading, and browsers limit how often it may run (US3 review, rounds 1–7).
- * `change` is applied over the live address; returns the address written, or null.
+ * The list address last asked for. Next.js applies a `replaceState` address to its router
+ * before the browser's own call, so after a refused call (rate limit) the router is ahead of
+ * `window.location`; later writes build on this, not on the stale location (round 8).
  */
-export function writeListUrl(change: Partial<ListView>): string | null {
+let lastListAddress: string | null = null;
+
+/** Called when an address arrives from outside (Back, Forward, a link, first render). */
+export function rememberListAddress(href: string): void {
+  lastListAddress = href;
+}
+
+/** The list as last asked for. */
+export function liveListView(): ListView {
+  const base =
+    window.location.pathname === "/app"
+      ? (lastListAddress ?? window.location.pathname + window.location.search)
+      : window.location.pathname + window.location.search;
+  return readListView(new URL(base, window.location.origin).searchParams);
+}
+
+/** A change to the list, or a function of the current list (e.g. toggling the order). */
+export type ListChange = Partial<ListView> | ((live: ListView) => Partial<ListView>);
+
+/**
+ * Writes the list address in place, synchronously, inside the user's own event (Enter,
+ * leaving the box, a press elsewhere, a sort or filter control). `/app` renders nothing from
+ * its query on the server, and Next.js syncs `useSearchParams` with the History API. There
+ * are no delayed or repeated writes: Next.js treats `replaceState` as a navigation that
+ * cancels one still loading, and browsers limit how often it may run (US3 review, rounds
+ * 1–8). Returns the address asked for, or null when there is nothing to write.
+ */
+export function writeListUrl(change: ListChange): string | null {
   if (window.location.pathname !== "/app") return null;
-  const live = readListView(new URLSearchParams(window.location.search));
-  const next = listHref({ ...live, ...change, q: urlQ(change.q ?? live.q) });
-  if (next !== window.location.pathname + window.location.search) {
-    try {
-      window.history.replaceState(null, "", next);
-    } catch {
-      return null; // refused (rate limit): one write per user action makes this unlikely
-    }
+  const live = liveListView();
+  const resolved = typeof change === "function" ? change(live) : change;
+  const next = listHref({ ...live, ...resolved, q: urlQ(resolved.q ?? live.q) });
+  if (next === listHref(live)) return null;
+  lastListAddress = next;
+  try {
+    window.history.replaceState(null, "", next);
+  } catch {
+    // Refused (rate limit): the router has it already, and the next write builds on it.
   }
   return next;
 }
 
 /** The `q` the URL shows for this text (blank text is dropped, long text cut at 200). */
-function urlQ(text: string): string {
+export function urlQ(text: string): string {
   return trimPy(text) ? [...text].slice(0, QUERY_MAX).join("") : "";
 }
 
@@ -63,12 +88,13 @@ export function ListControls({
   text: string;
   onText: (text: string) => void;
   /** Write the box's text, plus this change, to the address. */
-  onCommit: (change?: Partial<ListView>) => void;
+  onCommit: (change?: ListChange) => void;
 }) {
   const searchId = useId();
   const sortId = useId();
   const setSort = (sort: NoteSort) => onCommit({ sort });
-  const toggleOrder = () => onCommit({ order: view.order === "asc" ? "desc" : "asc" });
+  // From the list as last asked for, so two quick clicks are two toggles.
+  const toggleOrder = () => onCommit((live) => ({ order: live.order === "asc" ? "desc" : "asc" }));
 
   return (
     <div className="grid gap-2">
@@ -91,7 +117,8 @@ export function ListControls({
             onChange={(e) => onText(e.target.value)}
             onBlur={() => onCommit()}
             onKeyDown={(e) => {
-              if (e.key === "Enter") onCommit();
+              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese).
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) onCommit();
             }}
             className="ps-8"
           />

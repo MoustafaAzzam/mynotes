@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { liveListView } from "@/components/notes/list-controls";
 import { noteKeys } from "@/lib/api/notes";
 import { type Tag, tagKeys, tagsApi } from "@/lib/api/tags";
 import { listHref, readListView } from "@/lib/notes/list-params";
@@ -144,8 +145,8 @@ export function TagManager() {
                 <Link
                   href={listHref({ ...view, tagId: tag.id, pinnedOnly: false })}
                   onClick={(event) => {
-                    // Built at click time from the live address: the search box writes its text
-                    // when it loses focus, just before this click (US3 review rounds 6–7).
+                    // Built at click time from the list as last asked for: the search box writes
+                    // its text on the press before this click (US3 review rounds 6–8).
                     if (
                       event.button !== 0 ||
                       event.metaKey ||
@@ -156,7 +157,7 @@ export function TagManager() {
                       return;
                     if (window.location.pathname !== "/app") return;
                     event.preventDefault();
-                    const live = readListView(new URLSearchParams(window.location.search));
+                    const live = liveListView();
                     router.push(listHref({ ...live, tagId: tag.id, pinnedOnly: false }));
                   }}
                   aria-current={view.tagId === tag.id ? "page" : undefined}

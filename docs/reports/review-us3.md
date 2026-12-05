@@ -167,6 +167,21 @@ matching, write budget), except Alt+click (fixed).
 - Frontend: 206 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 at the first attempt.
 
-## Round 8
+## Round 8: 4 important, 2 nits
 
-Pending: a review of the replacement design.
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | Own-write tracking kept the starting address and old commits, so "Clear search and filter" (or All notes / Pinned) back to one of them was ignored | Only commits not yet arrived are tracked; an arrival consumes its entry and any older ones. Everything else is from outside. | "a link back to an earlier address (Clear search)…" (fails on round-7 code) |
+| 2 | important | After Back, one render paired the old q with the new sort | The typed q is kept with the address it belongs to; any other address uses its own q. Arrivals are handled in a layout effect, before paint and before the query subscribes. | "Back never pairs the old search with the new sort" (fails on round-7 code) |
+| 3 | important | Where a press doesn't blur the box (iOS tap, middle-click), the search was lost | A capture-phase pointerdown anywhere outside the box commits the text first, synchronously | "a press elsewhere writes the search…" (fails on round-7 code) |
+| 4 | important | After a refused write, the next one built on the stale `window.location` | Writes build on the address last asked for (Next.js applies it to the router even when the browser refuses) | — |
+| 5 | nit | A quick double-click on the order button counted once | Toggles from the address last asked for | — |
+| 6 | nit | The Enter that confirms an IME composition submitted the search | Skipped while `isComposing` | "the Enter that confirms an IME composition…" (fails on round-7 code) |
+
+**Results**:
+- Frontend: 210 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 at the first attempt.
+
+## Round 9
+
+Pending: a re-review of the round-8 fixes.

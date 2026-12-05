@@ -387,6 +387,66 @@ describe("NoteList", () => {
     expect(box).toHaveValue("");
   });
 
+  it("a link back to an earlier address (Clear search) resets the box and the request", async () => {
+    api.list.mockImplementation((params: { q: string }) =>
+      Promise.resolve(params.q ? page([]) : page([summary(1)])),
+    );
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "zebra");
+    fireEvent.pointerDown(document.body); // the press on the link writes the search first
+    expect(lastHref()).toBe("/app?q=zebra");
+    navigate("/app"); // the link's own navigation, to the address the list started on
+    expect(box).toHaveValue("");
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "" }),
+        null,
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("Back never pairs the old search with the new sort", async () => {
+    window.history.pushState(null, "", "/app?q=foo&sort=title");
+    url.search = "q=foo&sort=title";
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    await screen.findByRole("searchbox", { name: "Search notes" });
+    navigate("/app?q=bar");
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "bar", sort: "updated_at" }),
+        null,
+        expect.anything(),
+      ),
+    );
+    for (const [params] of api.list.mock.calls) {
+      expect(params).not.toMatchObject({ q: "foo", sort: "updated_at" });
+    }
+  });
+
+  it("a press elsewhere writes the search even when the box keeps focus", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "tap");
+    expect(box).toHaveFocus();
+    fireEvent.pointerDown(document.body); // e.g. iOS: a tap on a link doesn't blur the box
+    expect(lastHref()).toBe("/app?q=tap");
+  });
+
+  it("the Enter that confirms an IME composition doesn't submit", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "nihon");
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(replaceState).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(lastHref()).toBe("/app?q=nihon");
+  });
+
   it("Try again after a rejected cursor (422) starts the list over", async () => {
     let first = true;
     api.list.mockImplementation((_p: unknown, cursor: string | null) => {
