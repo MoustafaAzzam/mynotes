@@ -122,6 +122,21 @@ else came from outside and is shown in the box.
 - Frontend: 206 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 at the first attempt.
 
-## Round 6
+## Round 6: 3 important, 3 nits
 
-Pending: a re-review of the round-5 writer.
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | A refused write was already applied by Next.js (its patched `replaceState` dispatches first) and was never retried on its own | The address goes into `unseen` before the call; a refusal re-arms the timer | "a write the browser refuses is tried again…" (fails on round-5 code) |
+| 2 | important | `unseen` entries could linger (batched writes ending where they began) and swallow a later Back/Forward | `isOurs` is consulted on every arriving address; popstate clears `unseen` | — |
+| 3 | important | The Pinned filter was missing from the typing check | `restOf` includes `pinnedOnly` | "clearing the Pinned filter right after typing…" (fails on round-5 code) |
+| 4 | nit | Back right after typing still waited 300 ms | popstate clears `lastTyped` | — |
+| 5 | nit | A sidebar tag link's rendered href could be a write behind | The target is built at click time from the live address (after the flush) | — |
+| 6 | nit | Activation without a pointer (screen readers) didn't flush first | Capture-phase `click` also flushes | — |
+
+**Results**:
+- Frontend: 208 unit tests passing; lint and typecheck clean.
+- E2E: 120/120 at the first attempt.
+
+## Round 7
+
+Pending: a re-review of the round-6 fixes.

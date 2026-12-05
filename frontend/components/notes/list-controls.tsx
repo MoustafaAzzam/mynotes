@@ -33,8 +33,8 @@ const WRITE_GAP_MS = 120;
 export const lastTyped = { at: -Infinity, rest: "" };
 
 /** The list settings other than `q`. */
-export function restOf(view: Pick<ListView, "tagId" | "sort" | "order">): string {
-  return `${view.tagId}|${view.sort}|${view.order}`;
+export function restOf(view: Pick<ListView, "tagId" | "sort" | "order" | "pinnedOnly">): string {
+  return `${view.tagId}|${view.sort}|${view.order}|${view.pinnedOnly}`;
 }
 
 /** The `q` the URL shows for this text (blank text is dropped, long text cut at 200). */
@@ -75,12 +75,16 @@ function useListUrl(searchBox: React.RefObject<HTMLInputElement | null>) {
       return;
     }
     if (href !== hereHref()) {
+      // Before the call: Next.js applies the address to the router before the browser's own
+      // replaceState, so it arrives even when the browser refuses the write.
+      unseen.current.push(href);
       try {
         window.history.replaceState(null, "", href);
       } catch {
-        return; // refused (rate limit): kept for the next flush
+        // Refused (rate limit): kept, and tried again shortly or at the next flush.
+        timer.current = window.setTimeout(flush, WRITE_GAP_MS);
+        return;
       }
-      unseen.current.push(href);
     }
     pending.current = null;
     lastAt.current = performance.now();
@@ -100,19 +104,28 @@ function useListUrl(searchBox: React.RefObject<HTMLInputElement | null>) {
     const beforeAction = (event: Event) => {
       if (event.target !== searchBox.current) flush();
     };
-    const onPopState = () => {
+    const drop = () => {
       window.clearTimeout(timer.current);
       timer.current = undefined;
       pending.current = null;
     };
+    const onPopState = () => {
+      drop();
+      unseen.current = []; // whatever arrives now is the restored entry, not ours
+      lastTyped.at = -Infinity; // Back/Forward applies at once, without the typing wait
+    };
+    // Capture phase, so the write lands before the target's own handler can navigate. `click`
+    // covers activation without a pointer (e.g. screen readers).
     document.addEventListener("pointerdown", beforeAction, true);
     document.addEventListener("keydown", beforeAction, true);
+    document.addEventListener("click", beforeAction, true);
     window.addEventListener("popstate", onPopState);
     return () => {
       document.removeEventListener("pointerdown", beforeAction, true);
       document.removeEventListener("keydown", beforeAction, true);
+      document.removeEventListener("click", beforeAction, true);
       window.removeEventListener("popstate", onPopState);
-      onPopState(); // unmounting means leaving the list: nothing more to write
+      drop(); // unmounting means leaving the list: nothing more to write
     };
   }, [flush, searchBox]);
 
@@ -145,9 +158,12 @@ export function ListControls({ view, tagName }: { view: ListView; tagName: strin
   const href = listHref(view);
   const seen = useRef(href);
   useEffect(() => {
+    // Always consult `unseen`, even for an unchanged address: batched writes can end where
+    // they started, and their entries must not linger (round 6).
+    const ours = url.isOurs(href);
     if (href === seen.current) return;
     seen.current = href;
-    if (!url.isOurs(href)) setText(view.q);
+    if (!ours) setText(view.q);
   }, [href, view.q, url]);
 
   // Every change keeps the box's current text, so a pending search is never dropped.

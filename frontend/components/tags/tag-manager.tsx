@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
 
@@ -76,6 +76,7 @@ function RenameForm({ tag, onDone }: { tag: Tag; onDone: () => void }) {
 
 export function TagManager() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const search = useSearchParams();
   const view = readListView(search);
   const newId = useId();
@@ -142,6 +143,16 @@ export function TagManager() {
               <li key={tag.id} className="group flex items-center gap-1">
                 <Link
                   href={listHref({ ...view, tagId: tag.id, pinnedOnly: false })}
+                  onClick={(event) => {
+                    // Built at click time: the rendered href can be a write behind the search
+                    // box, which flushes its latest text just before this (US3 review round 6).
+                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey)
+                      return;
+                    if (window.location.pathname !== "/app") return;
+                    event.preventDefault();
+                    const live = readListView(new URLSearchParams(window.location.search));
+                    router.push(listHref({ ...live, tagId: tag.id, pinnedOnly: false }));
+                  }}
                   aria-current={view.tagId === tag.id ? "page" : undefined}
                   className={cn(
                     "flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

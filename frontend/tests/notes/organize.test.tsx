@@ -348,6 +348,39 @@ describe("NoteList", () => {
     expect(performance.now() - before).toBeLessThan(250);
   });
 
+  it("a write the browser refuses is tried again without further input", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    replaceState.mockImplementationOnce(() => {
+      throw new DOMException("too many calls", "SecurityError");
+    });
+    await userEvent.type(box, "a");
+    expect(window.location.search).toBe(""); // the first write was refused
+    // Retried on its own, with no further key or click.
+    await waitFor(() => expect(window.location.search).toBe("?q=a"));
+    expect(replaceState).toHaveBeenCalledTimes(2);
+  });
+
+  it("clearing the Pinned filter right after typing searches the typed text at once", async () => {
+    window.history.pushState(null, "", "/app?view=pinned");
+    url.search = "view=pinned";
+    api.list.mockResolvedValue(page([summary(1, { is_pinned: true })]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "abc");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    const before = performance.now();
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "abc" }),
+        null,
+        expect.anything(),
+      ),
+    );
+    expect(performance.now() - before).toBeLessThan(250);
+  });
+
   it("Back drops a write not made yet", async () => {
     api.list.mockResolvedValue(page([summary(1)]));
     renderList();
