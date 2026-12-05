@@ -16,7 +16,6 @@ import {
   type ListChange,
   ListControls,
   liveListView,
-  rememberListAddress,
   SEARCH_DEBOUNCE_MS,
   urlQ,
   writeListUrl,
@@ -117,46 +116,51 @@ export function NoteList() {
   const searchKey = search.toString();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `searchKey` is the content of `search`
   const view = useMemo(() => readListView(search), [searchKey]);
-  // The search box's text lives here. Typing changes only the request (after 300 ms of quiet,
-  // FR-SEARCH-01), never the address while typing. The address takes the text when the user
-  // commits it (Enter, leaving the box, or changing the sort or filter), in that event, so no
-  // write can land during a later navigation (US3 review, rounds 1–7).
+  // The search box decides the request: typing applies after 300 ms of quiet (FR-SEARCH-01),
+  // Enter or leaving the box at once. The address takes the text only when the user commits
+  // it (Enter, leaving the box, a press elsewhere, a sort or filter change), synchronously in
+  // that event, so no write can land during a later navigation. An address feeds the box
+  // only from outside: when its q differs from the last one committed, or after Back/Forward.
+  // There is no write tracking to get wrong (US3 review, rounds 1–9).
   const [text, setText] = useState(view.q);
-  const href = listHref(view);
-  // The typed q the request uses, and the address it belongs to. For any other address the
-  // request uses that address's own q, so a q is never paired with another sort or filter.
-  const [typed, setTyped] = useState({ q: trimPy(view.q), href });
-  const requestQ = typed.href === href ? typed.q : trimPy(view.q);
+  const [requestQ, setRequestQ] = useState(trimPy(view.q));
+  const committedQ = useRef(view.q);
+  // The q of the address last accepted. Until a commit arrives, the address still shows the
+  // previous q: that is not a change from outside (it would redraw the old results mid-click).
+  const acceptedQ = useRef(view.q);
+  const restored = useRef(false); // set by popstate: the arriving address wins
+  const isFromOutside = (q: string) =>
+    restored.current || (q !== acceptedQ.current && q !== committedQ.current);
 
-  // Addresses this list wrote that haven't arrived yet, oldest first.
-  const ours = useRef<string[]>([]);
-  // Before paint and before the list query subscribes: an address the list didn't write
-  // (Back, Forward, a link) replaces the text at once (US3 review round 8).
+  useEffect(() => {
+    const onPopState = () => {
+      restored.current = true;
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  // Before paint and before the list query subscribes, so no request pairs the old text with
+  // the arriving sort or filter.
+  const href = listHref(view);
   useLayoutEffect(() => {
-    const index = ours.current.indexOf(href);
-    if (index >= 0) {
-      ours.current = ours.current.slice(index + 1);
-      return;
-    }
-    ours.current = [];
-    rememberListAddress(href);
+    const outside = isFromOutside(view.q);
+    acceptedQ.current = view.q;
+    if (!outside) return;
+    restored.current = false;
+    committedQ.current = view.q;
     setText(view.q);
-    setTyped({ q: trimPy(view.q), href });
+    setRequestQ(trimPy(view.q));
   }, [href, view.q]);
 
-  const hrefNow = useRef(href);
-  hrefNow.current = href;
   const onText = (value: string) => setText(value);
   useEffect(() => {
     const q = trimPy(text);
     if (!q) {
-      setTyped({ q: "", href: hrefNow.current }); // clearing applies at once
+      setRequestQ(""); // clearing applies at once
       return;
     }
-    const timer = window.setTimeout(
-      () => setTyped({ q, href: hrefNow.current }),
-      SEARCH_DEBOUNCE_MS,
-    );
+    const timer = window.setTimeout(() => setRequestQ(q), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [text]);
 
@@ -164,27 +168,31 @@ export function NoteList() {
   textNow.current = text;
   const commit = useCallback((change: ListChange = {}) => {
     const q = textNow.current;
-    const next = writeListUrl((live) => ({
-      q,
-      ...(typeof change === "function" ? change(live) : change),
-    }));
-    if (!next) return;
-    ours.current.push(next);
-    setTyped({ q: trimPy(q), href: next });
+    committedQ.current = urlQ(q);
+    setRequestQ(trimPy(q)); // Enter and every control apply the text at once
+    writeListUrl((live) => ({ q, ...(typeof change === "function" ? change(live) : change) }));
   }, []);
 
-  // A press anywhere else first writes the box's text, even where it doesn't take focus from
-  // the box (e.g. a tap on iOS, a middle-click), so a link or tag keeps the search.
+  // A press or click anywhere else first writes the box's text, even where it doesn't take
+  // focus from the box (iOS taps, middle-click, screen readers' synthetic clicks).
   useEffect(() => {
-    const beforePress = (event: PointerEvent) => {
+    const beforePress = (event: Event) => {
       const target = event.target as Element | null;
       if (target?.closest?.('input[type="search"]')) return;
       if (urlQ(textNow.current) !== liveListView().q) commit();
     };
     document.addEventListener("pointerdown", beforePress, true);
-    return () => document.removeEventListener("pointerdown", beforePress, true);
+    document.addEventListener("click", beforePress, true);
+    return () => {
+      document.removeEventListener("pointerdown", beforePress, true);
+      document.removeEventListener("click", beforePress, true);
+    };
   }, [commit]);
-  const params = useMemo(() => ({ ...listParamsOf(view), q: requestQ }), [view, requestQ]);
+  // Decided during render too: React runs the query's pending effects before a layout-effect
+  // update, so an arriving address must never be paired with the old text, even for one render.
+  const fromOutside = isFromOutside(view.q);
+  const effectiveQ = fromOutside ? trimPy(view.q) : requestQ;
+  const params = useMemo(() => ({ ...listParamsOf(view), q: effectiveQ }), [view, effectiveQ]);
 
   const query = useInfiniteQuery({
     queryKey: noteKeys.listOf(params),

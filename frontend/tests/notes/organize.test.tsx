@@ -381,7 +381,8 @@ describe("NoteList", () => {
     renderList();
     const box = await screen.findByRole("searchbox", { name: "Search notes" });
     await userEvent.type(box, "abc");
-    navigate("/app?view=pinned"); // e.g. the sidebar's Pinned link
+    fireEvent.pointerDown(document.body); // pressing the sidebar's Pinned link commits first
+    navigate("/app?view=pinned"); // then the link navigates
     expect(box).toHaveValue("");
     navigate("/app?q=%20%20"); // whitespace only is no search, and is not rewritten
     expect(box).toHaveValue("");
@@ -445,6 +446,103 @@ describe("NoteList", () => {
     expect(replaceState).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: "Enter" });
     expect(lastHref()).toBe("/app?q=nihon");
+  });
+
+  it("toggling the order back and forth never hides a later outside address", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.click(screen.getByRole("button", { name: "Descending order" }));
+    await userEvent.click(screen.getByRole("button", { name: "Ascending order" }));
+    expect(lastHref()).toBe("/app");
+    navigate("/app?order=asc&q=new");
+    expect(box).toHaveValue("new");
+  });
+
+  it("clearing the box after a committed search shows everything", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "foo{Enter}");
+    expect(lastHref()).toBe("/app?q=foo");
+    await userEvent.clear(box);
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "" }),
+        null,
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("Enter applies the search at once, even when the address doesn't change", async () => {
+    window.history.pushState(null, "", "/app?q=foo");
+    url.search = "q=foo";
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.clear(box);
+    await userEvent.type(box, "foo");
+    const before = performance.now();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "foo" }),
+        null,
+        expect.anything(),
+      ),
+    );
+    expect(performance.now() - before).toBeLessThan(250);
+  });
+
+  it("Safari's IME-confirming Enter (keyCode 229) doesn't submit", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "nihon");
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("a click without a press (screen readers) also writes the search first", async () => {
+    api.list.mockResolvedValue(page([summary(1)]));
+    renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.type(box, "sr");
+    fireEvent.click(document.body);
+    expect(lastHref()).toBe("/app?q=sr");
+  });
+
+  it("while a commit is on its way, the old address doesn't redraw the old results", async () => {
+    window.history.pushState(null, "", "/app?q=budget");
+    url.search = "q=budget";
+    api.list.mockImplementation((params: { q: string }) =>
+      Promise.resolve(params.q === "zebra" ? page([]) : page([summary(1)])),
+    );
+    const { rerender } = renderList();
+    const box = await screen.findByRole("searchbox", { name: "Search notes" });
+    await userEvent.clear(box);
+    await userEvent.type(box, "zebra");
+    expect(await screen.findByText("No notes match “zebra”")).toBeInTheDocument();
+    // Next.js applies the written address a moment later (a transition): hold it back.
+    let land: () => void = () => undefined;
+    replaceState.mockImplementationOnce((_s, _u, href) => {
+      land = () => {
+        url.search = String(href).split("?")[1] ?? "";
+        act(() => url.listeners.forEach((l) => l()));
+      };
+    });
+    fireEvent.pointerDown(document.body); // e.g. the press on "Clear search and filter"
+    rerender(<NoteList />); // Next.js re-renders (the transition) before the address arrives
+    // The "No notes match" state (and its link under the pointer) must stay.
+    expect(screen.getByText("No notes match “zebra”")).toBeInTheDocument();
+    expect(api.list).not.toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: "budget" }),
+      null,
+      expect.anything(),
+    );
+    land();
+    expect(box).toHaveValue("zebra");
   });
 
   it("Try again after a rejected cursor (422) starts the list over", async () => {

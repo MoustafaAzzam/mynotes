@@ -182,6 +182,39 @@ matching, write budget), except Alt+click (fixed).
 - Frontend: 210 unit tests passing; lint and typecheck clean.
 - E2E: 120/120 at the first attempt.
 
-## Round 9
+## Round 9: 2 important, 1 pre-existing, 2 nits — write tracking removed
 
-Pending: a re-review of the round-8 fixes.
+Both important findings came from the own-write queue (`ours`): entries could linger when
+writes ended where they began, and a cleared box was labelled with an address not yet arrived.
+The queue was removed:
+
+- **The search box decides the request:** typing after 300 ms, Enter and every control at once.
+- **An address feeds the box only from outside:** after Back/Forward (popstate), or when its q
+  differs from both the last accepted address and the last committed text. Until a commit
+  arrives, the address still shows the previous q; that is not treated as outside.
+- **Writes build on `window.location`:** writes are synchronous and happen once per user action,
+  so the browser rate limit is unreachable in practice. A refused write is dropped, and the next
+  action writes again. This replaces round 8's `lastListAddress`.
+- **The outside decision is made during render too:** React runs the query's pending effects
+  before a layout-effect update, so an arriving address is never paired with the old text.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | Lingering `ours` entries hid a later outside address | Queue removed | "toggling the order back and forth…" |
+| 2 | important | Clearing after a commit left the list filtered | The request follows the box | "clearing the box after a committed search…" |
+| 3 | pre-existing | Screen readers' synthetic click didn't commit | Capture-phase `click` commits too | "a click without a press…" (fails on round-8 code) |
+| 4 | nit | Safari's IME-confirming Enter (keyCode 229) | Skipped | "Safari's IME-confirming Enter…" (fails on round-8 code) |
+| 5 | nit | Enter on an unchanged address waited 300 ms | Every commit applies the text at once | "Enter applies the search at once…" (fails on round-8 code) |
+
+Found by the E2E run: right after a press committed the box, the old address (still arriving)
+was treated as outside. The list redrew the old results, and the "Clear search and filter" link
+disappeared from under the click. Fixed by the accepted-q rule above. The unit test forces
+Next.js's interim re-render ("while a commit is on its way…", fails without the fix).
+
+**Results**:
+- Frontend: 216 unit tests passing; lint and typecheck clean.
+- E2E: 120/120.
+
+## Round 10
+
+Pending: a re-review of the round-9 design.

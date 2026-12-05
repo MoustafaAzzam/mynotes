@@ -23,25 +23,9 @@ const SORT_LABELS: Record<NoteSort, string> = {
   title: "Title",
 };
 
-/**
- * The list address last asked for. Next.js applies a `replaceState` address to its router
- * before the browser's own call, so after a refused call (rate limit) the router is ahead of
- * `window.location`; later writes build on this, not on the stale location (round 8).
- */
-let lastListAddress: string | null = null;
-
-/** Called when an address arrives from outside (Back, Forward, a link, first render). */
-export function rememberListAddress(href: string): void {
-  lastListAddress = href;
-}
-
-/** The list as last asked for. */
+/** The list as the address shows it now (writes are synchronous). */
 export function liveListView(): ListView {
-  const base =
-    window.location.pathname === "/app"
-      ? (lastListAddress ?? window.location.pathname + window.location.search)
-      : window.location.pathname + window.location.search;
-  return readListView(new URL(base, window.location.origin).searchParams);
+  return readListView(new URLSearchParams(window.location.search));
 }
 
 /** A change to the list, or a function of the current list (e.g. toggling the order). */
@@ -61,11 +45,12 @@ export function writeListUrl(change: ListChange): string | null {
   const resolved = typeof change === "function" ? change(live) : change;
   const next = listHref({ ...live, ...resolved, q: urlQ(resolved.q ?? live.q) });
   if (next === listHref(live)) return null;
-  lastListAddress = next;
   try {
     window.history.replaceState(null, "", next);
   } catch {
-    // Refused (rate limit): the router has it already, and the next write builds on it.
+    // Refused (browser rate limit). Writes happen once per user action, so the limit
+    // (~100 per 10 s in Safari) isn't reachable in practice; the next action writes again.
+    return null;
   }
   return next;
 }
@@ -117,8 +102,10 @@ export function ListControls({
             onChange={(e) => onText(e.target.value)}
             onBlur={() => onCommit()}
             onKeyDown={(e) => {
-              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese).
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) onCommit();
+              // Not the Enter that confirms an IME composition (e.g. Japanese, Chinese); Safari
+              // reports that one as keyCode 229 after compositionend.
+              const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+              if (e.key === "Enter" && !composing) onCommit();
             }}
             className="ps-8"
           />
