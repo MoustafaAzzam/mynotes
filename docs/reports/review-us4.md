@@ -58,3 +58,19 @@ real `NoSuchBucket` answer, and the per-transaction timeout works on a real conn
 
 **Results**: Backend 379 passed, 24 skipped; ruff, format and mypy clean. Frontend unchanged
 since round 1 (220 unit, 126 E2E passing).
+
+## Round 3: 1 important, 3 nits, all fixed
+
+Fresh-context `/code-review high 15751a6..HEAD` (dce5d4b).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | Every 403/404 on DELETE counted as "already deleted": a missing route, wrong API address, or the backend's 405→404 mapping would show "Note deleted." while the note stays | Only a 404 counts, and only after a GET confirms the note is gone (404 `NOT_FOUND`); otherwise the dialog shows the error | dialog tests "a 404 for a note that still exists is an error…", "a 403 never counts as deleted" |
+| 2 | nit | A deletion whose completion failed to record was later audited as "already gone" | That failure is recorded as `DELETED_NOT_RECORDED`, and the retry audits it as deleted | `test_a_deletion_that_could_not_be_recorded_is_audited_as_deleted` |
+| 3 | nit | The import-boundary test ignored relative imports (`from ...jobs import …`) | Relative imports are resolved against the file's package | `test_the_check_would_catch_a_relative_import` |
+| 4 | nit | Removing the cached note while the note screen still watched it made it fetch the deleted note again | The entry is kept but marked old (`updatedAt: 0`), so it is never shown again and a later visit asks the server; any in-flight fetch is cancelled | dialog test "…retires the cached copy" |
+
+Every new test failed against the round-2 code.
+
+**Results**: Backend 381 passed, 24 skipped; ruff, format and mypy clean. Frontend 222 unit
+tests; lint, typecheck and Prettier clean. E2E 126 passed.

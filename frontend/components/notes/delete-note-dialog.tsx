@@ -31,6 +31,16 @@ function failureReason(error: unknown): string {
   return "MyNotes couldn't delete the note right now. Try again in a moment.";
 }
 
+/** True only when the server itself says the note doesn't exist. */
+async function isGone(noteId: string): Promise<boolean> {
+  try {
+    await notesApi.get(noteId);
+    return false;
+  } catch (error) {
+    return error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND";
+  }
+}
+
 export function DeleteNoteDialog({
   noteId,
   open,
@@ -53,15 +63,21 @@ export function DeleteNoteDialog({
       try {
         await notesApi.remove(noteId);
       } catch (error) {
-        // Already deleted (here in another tab, or on another device): the outcome is the same.
-        if (error instanceof ApiError && error.kind === "notFound") return;
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        // Already deleted (in another tab, or on another device) gives the same outcome. But a
+        // 404 can also come from a missing route or a wrong address, so it counts only once
+        // the note itself is confirmed gone.
+        if (await isGone(noteId)) return;
         throw error;
       }
     },
     onSuccess: () => {
-      // The open editor took its copy when it mounted, so dropping the cache can't disturb it;
-      // a later visit to this note's address fetches again and finds it gone.
-      queryClient.removeQueries({ queryKey: noteKeys.detail(noteId), exact: true });
+      const detail = noteKeys.detail(noteId);
+      // The note screen still watches this entry until the page has left, so the entry is
+      // not removed (that would make it fetch the deleted note again). Its copy is marked as
+      // old instead: it is never shown again, and a later visit asks the server.
+      void queryClient.cancelQueries({ queryKey: detail, exact: true });
+      queryClient.setQueryData(detail, (old: unknown) => old, { updatedAt: 0 });
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
       void queryClient.invalidateQueries({ queryKey: tagKeys.all }); // note counts change
       onDeleted();

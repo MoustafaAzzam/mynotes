@@ -308,3 +308,44 @@ async def test_the_statement_timeout_is_set_per_transaction(service_engine: Asyn
             )
         ).scalar_one()
     assert startup == "0"  # the server default, i.e. nothing came with the connection
+
+
+async def test_a_deletion_that_could_not_be_recorded_is_audited_as_deleted(
+    service_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US4 review round 3: Storage deleted it, then marking the job done failed. The retry finds
+    it missing, but it was this worker's deletion, not "already gone"."""
+    from app.jobs import cleanup
+
+    path = f"{USER_A}/f1/x.png"
+    job_id = await _job(service_engine, USER_A, path)
+    real_complete = cleanup._complete
+
+    async def failing_complete(*_: object) -> None:
+        raise ConnectionResetError("database connection dropped")
+
+    monkeypatch.setattr(cleanup, "_complete", failing_complete)
+    first = await drain_cleanup_jobs(service_engine, FakeStorage({path: True}))
+    assert first.failed == 1
+    row = await _row(service_engine, job_id)
+    assert (row["status"], row["last_error_code"]) == ("pending", "DELETED_NOT_RECORDED")
+
+    monkeypatch.setattr(cleanup, "_complete", real_complete)
+    async with service_engine.begin() as conn:  # due again now, not after the backoff
+        await conn.execute(
+            text("update app.storage_cleanup_jobs set next_attempt_at = now() where id = :id"),
+            {"id": job_id},
+        )
+    second = await drain_cleanup_jobs(service_engine, FakeStorage({path: False}))
+    assert (second.deleted, second.already_gone) == (1, 0)
+    async with service_engine.connect() as conn:
+        already_gone = (
+            await conn.execute(
+                text(
+                    "select metadata->>'already_gone' from app.audit_events"
+                    " where actor = 'job:cleanup' and metadata->>'job_id' = :id"
+                ),
+                {"id": str(job_id)},
+            )
+        ).scalar_one()
+    assert already_gone == "false"

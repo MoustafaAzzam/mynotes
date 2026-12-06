@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeleteNoteDialog } from "@/components/notes/delete-note-dialog";
 import { ApiError } from "@/lib/api/client";
 
-const api = vi.hoisted(() => ({ remove: vi.fn() }));
+const api = vi.hoisted(() => ({ remove: vi.fn(), get: vi.fn() }));
 vi.mock("@/lib/api/notes", () => ({
   notesApi: api,
   noteKeys: {
@@ -54,6 +54,7 @@ function setup() {
 describe("DeleteNoteDialog", () => {
   beforeEach(() => {
     api.remove.mockReset();
+    api.get.mockReset();
   });
 
   it("is a destructive confirmation with Cancel focused by default", async () => {
@@ -79,13 +80,17 @@ describe("DeleteNoteDialog", () => {
     expect(api.remove).not.toHaveBeenCalled();
   });
 
-  it("Delete removes the note, refreshes the list and tags, and drops the cached note", async () => {
+  it("Delete removes the note, refreshes the list and tags, and retires the cached copy", async () => {
     api.remove.mockResolvedValue(undefined);
     const { user, client, invalidate, onDeleted } = setup();
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
     expect(api.remove).toHaveBeenCalledWith(NOTE_ID);
-    expect(client.getQueryData(["notes", "detail", NOTE_ID])).toBeUndefined();
+    // Kept for the screen still watching it (removing it would refetch the deleted note), but
+    // marked as old so it is never shown again.
+    const cached = client.getQueryState(["notes", "detail", NOTE_ID]);
+    expect(cached?.dataUpdatedAt).toBe(0);
+    expect(api.get).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["notes", "list"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
   });
@@ -101,8 +106,10 @@ describe("DeleteNoteDialog", () => {
     expect(api.remove).toHaveBeenCalledTimes(1);
   });
 
-  it("a note that is already gone counts as deleted", async () => {
-    api.remove.mockRejectedValue(new ApiError({ kind: "notFound", status: 404 }));
+  it("a note that is already gone counts as deleted once the server confirms it", async () => {
+    const notFound = () => new ApiError({ kind: "notFound", status: 404, code: "NOT_FOUND" });
+    api.remove.mockRejectedValue(notFound());
+    api.get.mockRejectedValue(notFound());
     const { user, onDeleted } = setup();
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
@@ -136,5 +143,28 @@ describe("DeleteNoteDialog", () => {
     expect(screen.getByText("dialog open")).toBeInTheDocument();
     finish();
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+
+  it("a 404 for a note that still exists is an error, not 'deleted' (US4 review round 3)", async () => {
+    // e.g. a missing route or a wrong API address answers 404 for the DELETE.
+    api.remove.mockRejectedValue(
+      new ApiError({ kind: "notFound", status: 404, code: "NOT_FOUND" }),
+    );
+    api.get.mockResolvedValue({ id: NOTE_ID });
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete the note.");
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("a 403 never counts as deleted", async () => {
+    api.remove.mockRejectedValue(
+      new ApiError({ kind: "notFound", status: 403, code: "NOT_FOUND" }),
+    );
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalled();
   });
 });

@@ -36,13 +36,15 @@ from app.integrations.supabase.storage import StorageError
 log = get_logger("app.jobs.cleanup")
 
 ACTOR = "job:cleanup"
+# The object was deleted, but marking the job done failed; the retry audits it as deleted.
+DELETED_NOT_RECORDED = "DELETED_NOT_RECORDED"
 ALERT_AFTER_ATTEMPTS = 10
 MAX_BACKOFF = timedelta(hours=6)
 DEFAULT_BATCH = 100
 
 _LOCK = text("select pg_try_advisory_xact_lock(hashtextextended('app.jobs:drain_cleanup', 0))")
 _DUE = text(
-    "select id, user_id, bucket_id, object_path, reason, attempt_count"
+    "select id, user_id, bucket_id, object_path, reason, attempt_count, last_error_code"
     " from app.storage_cleanup_jobs"
     " where status = 'pending' and next_attempt_at <= now()"
     " order by next_attempt_at, id limit :limit"
@@ -139,14 +141,17 @@ async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -
     if not is_safe_path(job.user_id, job.object_path):
         await _fail(engine, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
         return "failed"
+    existed: bool | None = None
     try:
         existed = await storage.delete_object(job.bucket_id, job.object_path)
+        # A previous run deleted the object but could not record it: it was ours, not "gone".
+        existed = existed or job.last_error_code == DELETED_NOT_RECORDED
         await _complete(engine, job, existed)
     except StorageError as exc:
         code = exc.code
     except Exception as exc:  # anything else: this job backs off, the others still run
         log.warning("cleanup_job_unexpected_error", job_id=str(job.id), error=type(exc).__name__)
-        code = "UNEXPECTED"
+        code = DELETED_NOT_RECORDED if existed else "UNEXPECTED"
     else:
         return "deleted" if existed else "already_gone"
     # If even this cannot be recorded (the database is down), the run stops here; every job
