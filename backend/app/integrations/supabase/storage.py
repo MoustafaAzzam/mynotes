@@ -35,20 +35,40 @@ class StorageError(Exception):
         self.code = code
 
 
-def _error_code(body: Any) -> str | None:
-    return body.get("code") if isinstance(body, dict) else None
+def _json_body(res: httpx.Response) -> dict[str, Any] | None:
+    try:
+        body = res.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _error_code(res: httpx.Response) -> str | None:
+    body = _json_body(res)
+    code = body.get("code") if body else None
+    return code if isinstance(code, str) else None
 
 
 def _is_missing_object(res: httpx.Response) -> bool:
-    """Storage reports a missing object as 404, or as 400 with code `NoSuchKey`."""
-    if res.status_code == 404:
-        return True
-    if res.status_code == 400:
-        try:
-            return _error_code(res.json()) == "NoSuchKey"
-        except ValueError:
-            return False
-    return False
+    """Only Storage's own "no such object" answer counts (HTTP 400 or 404 with code
+    `NoSuchKey`, or older versions' `error: not_found` without a code). A bare 404 is not
+    trusted: a wrong base URL or a proxy answers that for every path, and believing it would
+    mark jobs done while the files stay."""
+    if res.status_code not in (400, 404):
+        return False
+    body = _json_body(res)
+    if body is None:
+        return False
+    code = body.get("code")
+    return code == "NoSuchKey" or (code is None and body.get("error") == "not_found")
+
+
+# Failures after which the request may still have been carried out by Storage: the request was
+# sent, and only the answer is missing or is a server error. Not a refused connection or a 429.
+def _may_have_run(failure: BaseException | httpx.Response) -> bool:
+    if isinstance(failure, httpx.Response):
+        return failure.status_code >= 500
+    return not isinstance(failure, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
 
 
 def _object_url_path(bucket: str, path: str) -> str:
@@ -94,23 +114,28 @@ class StorageClient:
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
-    async def _idempotent(self, method: str, url: str, **kwargs: Any) -> tuple[httpx.Response, int]:
+    async def _idempotent(
+        self, method: str, url: str, **kwargs: Any
+    ) -> tuple[httpx.Response, bool]:
         """Send with bounded retries; only for calls that are safe to repeat. Returns the final
-        response and how many attempts it took."""
+        response and whether an earlier, failed attempt may still have been carried out."""
+        earlier_may_have_run = False
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            failure: BaseException | httpx.Response
             try:
                 res = await self._http.request(method, url, **kwargs)
-            except httpx.TimeoutException:
-                code = "STORAGE_TIMEOUT"
-            except httpx.TransportError:
-                code = "STORAGE_NETWORK"
+            except httpx.TimeoutException as exc:
+                code, failure = "STORAGE_TIMEOUT", exc
+            except httpx.TransportError as exc:
+                code, failure = "STORAGE_NETWORK", exc
             else:
                 if res.status_code == 429:
-                    code = "STORAGE_RATE_LIMITED"
+                    code, failure = "STORAGE_RATE_LIMITED", res
                 elif res.status_code >= 500:
-                    code = "STORAGE_5XX"
+                    code, failure = "STORAGE_5XX", res
                 else:
-                    return res, attempt
+                    return res, earlier_may_have_run
+            earlier_may_have_run = earlier_may_have_run or _may_have_run(failure)
             if attempt == MAX_ATTEMPTS:
                 raise StorageError(code)
             await self._sleep(0.2 * 2 ** (attempt - 1) * (1 + random.random()))  # noqa: S311 (jitter, not security)
@@ -119,19 +144,21 @@ class StorageClient:
     async def delete_object(self, bucket: str, path: str) -> bool:
         """Delete exactly this object. True if deleted, False if it was already gone.
 
-        After a retry, "missing" most likely means an earlier attempt deleted it and only its
-        answer was lost (timeout, 5xx), so that counts as deleted: False is reserved for an
-        object the first attempt already found missing.
+        "Missing" after an attempt that may have been carried out (the request was sent, but its
+        answer timed out or was a 5xx) most likely means that attempt deleted it, so it counts
+        as deleted. False means no attempt of ours can have deleted it.
         """
-        res, attempts = await self._idempotent("DELETE", _object_url_path(bucket, path))
+        res, earlier_may_have_run = await self._idempotent("DELETE", _object_url_path(bucket, path))
         if res.is_success:
             return True
         if _is_missing_object(res):
-            return attempts > 1
-        if res.status_code == 400 and _safe_json_code(res) == "NoSuchBucket":
+            return earlier_may_have_run
+        if _error_code(res) == "NoSuchBucket":
             raise StorageError("STORAGE_NO_BUCKET")
         if res.status_code in (401, 403):
             raise StorageError("STORAGE_AUTH")
+        if res.status_code == 404:
+            raise StorageError("STORAGE_UNEXPECTED_404")  # not Storage's own answer
         raise StorageError("STORAGE_4XX")
 
     async def create_signed_url(self, bucket: str, path: str, expires_in: int) -> str:
@@ -145,14 +172,8 @@ class StorageClient:
             raise StorageError("STORAGE_NOT_FOUND")
         if not res.is_success:
             raise StorageError("STORAGE_4XX")
-        signed = res.json().get("signedURL")
+        body = _json_body(res)
+        signed = body.get("signedURL") if body else None
         if not isinstance(signed, str):
             raise StorageError("STORAGE_BAD_RESPONSE")
         return f"{self._http.base_url}/storage/v1{signed}"
-
-
-def _safe_json_code(res: httpx.Response) -> str | None:
-    try:
-        return _error_code(res.json())
-    except ValueError:
-        return None

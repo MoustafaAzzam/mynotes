@@ -296,3 +296,15 @@ async def test_work_done_before_a_crash_is_kept(service_engine: AsyncEngine) -> 
     assert audited == 1
     # The lock went with the dead run: the next run can work.
     assert (await drain_cleanup_jobs(service_engine, FakeStorage())).ran
+
+
+async def test_the_statement_timeout_is_set_per_transaction(service_engine: AsyncEngine) -> None:
+    """US4 review round 2: not as a startup parameter, which poolers may reject."""
+    async with service_engine.begin() as conn:
+        assert (await conn.execute(text("show statement_timeout"))).scalar_one() == "1min"
+        startup = (
+            await conn.execute(
+                text("select reset_val from pg_settings where name = 'statement_timeout'")
+            )
+        ).scalar_one()
+    assert startup == "0"  # the server default, i.e. nothing came with the connection

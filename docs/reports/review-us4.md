@@ -34,3 +34,27 @@ old settings rejected for a different reason).
 - Database: 89 pgTAP checks pass.
 - Frontend: 220 unit tests pass; lint, typecheck and Prettier clean.
 - E2E: 126 passed in all 6 projects.
+
+## Round 2: 3 important, 5 nits; 7 fixed, 1 kept on purpose
+
+Fresh-context `/code-review high 15751a6..HEAD` (86a89bf).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | A settings validation error printed the ends of secret values (pydantic shortens only the middle of `input_value`) | `hide_input_in_errors=True` on both `JobSettings` and the web `Settings` | `test_a_validation_error_never_prints_secret_values`, `test_the_web_settings_hide_values_too` |
+| 2 | important | Any bare 404 counted as "already gone", so a wrong base URL or proxy would mark jobs done while files stay | Only Storage's own answer counts (`NoSuchKey`, or `error: not_found` without a code); a bare 404 is `STORAGE_UNEXPECTED_404` and backs off and alerts like any failure | `test_a_404_that_isnt_storages_own_answer_is_an_error`; already-gone cases now carry the real bodies |
+| 3 | important | The job engine sent `statement_timeout` as a startup parameter, which poolers may reject | Set per transaction (`set_config(…, true)` on `begin`), as the API engine does | `test_the_statement_timeout_is_set_per_transaction` |
+| 4 | nit | "Missing after a retry" counted as deleted even when the earlier attempt never reached Storage (429, refused connection) | Only a sent request whose answer was lost (read timeout, dropped connection, 5xx) counts | `test_missing_after_a_retry_is_deleted_only_if_the_first_attempt_could_have_run` (6 cases) |
+| 5 | nit | A step failing outright (database unreachable) logged without `alert=true` | `job_step_failed` carries `alert=True` | `test_a_failing_step_raises_an_alert` |
+| 6 | nit | An odd 2xx from the signed-URL call (HTML, a JSON list) escaped as a raw Python error | Parsed defensively; `STORAGE_BAD_RESPONSE` | `test_an_odd_signed_url_answer_is_a_storage_error` |
+| 7 | nit | After a delete, Back shows the list again (`[/app, /app]`) | **Kept on purpose**: the alternative (push) would put the deleted note back in Back history, which is worse. One extra Back on the same list is harmless. | — |
+| 8 | nit | An idle-in-transaction or pooler idle limit could end the lock's connection mid-run, unnoticed | The lock connection runs `select 1` before each job: the idle timer resets, and if the connection was ended the run stops before taking another job | — (needs a server-side idle limit; covered by review) |
+
+Every new test failed against the round-1 code. The web-settings test was first written with
+a value pydantic cut in the middle, so it passed without the fix; it now puts a secret last.
+
+Checkpoint re-run against the real local Storage: `python -m app.jobs.run` still recognizes the
+real `NoSuchBucket` answer, and the per-transaction timeout works on a real connection.
+
+**Results**: Backend 379 passed, 24 skipped; ruff, format and mypy clean. Frontend unchanged
+since round 1 (220 unit, 126 E2E passing).

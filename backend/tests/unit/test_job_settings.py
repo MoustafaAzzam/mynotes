@@ -35,3 +35,46 @@ def test_a_batch_size_out_of_range_is_rejected(
     monkeypatch.setenv("CLEANUP_BATCH_SIZE", size)
     with pytest.raises(ValidationError):
         JobSettings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_a_validation_error_never_prints_secret_values(
+    job_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US4 review round 2: a missing value must not leak the others into the cron log."""
+    monkeypatch.delenv("SUPABASE_URL")
+    with pytest.raises(ValidationError) as caught:
+        JobSettings(_env_file=None)  # type: ignore[call-arg]
+    message = str(caught.value)
+    assert "sb_secret_test" not in message
+    assert "postgres:postgres" not in message
+    assert "supabase_url" in message  # still says what is wrong
+
+
+def test_the_web_settings_hide_values_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.config import Settings
+
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:hunter2@db/x")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    # pydantic shortens long values in the middle, so the last one would show in full.
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_leaks")
+    with pytest.raises(ValidationError) as caught:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+    assert "hunter2" not in str(caught.value)
+    assert "leaks" not in str(caught.value)
+
+
+async def test_a_failing_step_raises_an_alert(
+    job_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US4 review round 2: a step that fails outright (database unreachable) must page."""
+    from structlog.testing import capture_logs
+
+    from app.jobs.run import run
+
+    monkeypatch.setenv("SERVICE_DATABASE_URL", "postgresql://postgres:x@127.0.0.1:1/postgres")
+    with capture_logs() as logs:
+        ok = await run(JobSettings(_env_file=None))  # type: ignore[call-arg]
+    assert ok is False
+    failed = [log for log in logs if log["event"] == "job_step_failed"]
+    assert failed and failed[0].get("alert") is True

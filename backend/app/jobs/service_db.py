@@ -8,8 +8,10 @@ writes `app.audit_events`.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
-from sqlalchemy.engine import make_url
+from sqlalchemy import event
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 
@@ -24,7 +26,7 @@ def create_service_engine(
     if parsed.drivername in {"postgresql", "postgres"}:
         parsed = parsed.set(drivername="postgresql+asyncpg")
     parsed = parsed.update_query_dict({"prepared_statement_cache_size": "0"})
-    return create_async_engine(
+    engine = create_async_engine(
         parsed,
         pool_size=2,
         max_overflow=0,
@@ -33,9 +35,16 @@ def create_service_engine(
             "statement_cache_size": 0,  # pooler-safe, as for the API engine
             "prepared_statement_name_func": _prepared_statement_name,
             "timeout": connect_timeout,
-            "server_settings": {
-                "application_name": "mynotes-jobs",
-                "statement_timeout": statement_timeout,
-            },
+            "server_settings": {"application_name": "mynotes-jobs"},
         },
     )
+
+    # The timeout is set inside each transaction, as for the API engine: a pooler (PgBouncer,
+    # Supavisor in transaction mode) may reject or not apply a startup parameter.
+    @event.listens_for(engine.sync_engine, "begin")
+    def _set_statement_timeout(conn: Connection, *_: Any) -> None:
+        conn.exec_driver_sql(
+            "select set_config('statement_timeout', $1, true)", (statement_timeout,)
+        )
+
+    return engine

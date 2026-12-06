@@ -40,7 +40,8 @@ async def test_delete_sends_the_secret_key_and_the_exact_encoded_path() -> None:
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(404),
+        httpx.Response(404, json={"statusCode": "404", "code": "NoSuchKey"}),
+        httpx.Response(400, json={"statusCode": "404", "error": "not_found"}),  # older Storage
         httpx.Response(
             400,
             json={
@@ -146,3 +147,64 @@ async def test_missing_after_a_retry_counts_as_deleted() -> None:
 
     async with _client(httpx.MockTransport(lambda _: answers.pop(0))) as storage:
         assert await storage.delete_object("note-attachments", "u1/f1/x") is True
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(404),
+        httpx.Response(404, text="<html>Not Found</html>"),
+        httpx.Response(404, json={"message": "route not found"}),
+    ],
+)
+async def test_a_404_that_isnt_storages_own_answer_is_an_error(response: httpx.Response) -> None:
+    """US4 review round 2: a wrong base URL or proxy must not mark jobs done."""
+    async with _client(httpx.MockTransport(lambda _: response)) as storage:
+        with pytest.raises(StorageError) as caught:
+            await storage.delete_object("note-attachments", "u1/f1/x")
+    assert caught.value.code == "STORAGE_UNEXPECTED_404"
+
+
+MISSING = {"statusCode": "404", "code": "NoSuchKey"}
+
+
+@pytest.mark.parametrize(
+    ("first", "deleted"),
+    [
+        (httpx.ReadTimeout("answer lost"), True),
+        (httpx.RemoteProtocolError("connection dropped"), True),
+        (httpx.Response(503), True),
+        (httpx.ConnectError("refused"), False),
+        (httpx.ConnectTimeout("no route"), False),
+        (httpx.Response(429), False),
+    ],
+)
+async def test_missing_after_a_retry_is_deleted_only_if_the_first_attempt_could_have_run(
+    first: Exception | httpx.Response, deleted: bool
+) -> None:
+    """US4 review round 2: a 429 or refused connection never reached Storage."""
+    answers: list[Exception | httpx.Response] = [first, httpx.Response(400, json=MISSING)]
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async with _client(httpx.MockTransport(handler)) as storage:
+        assert await storage.delete_object("note-attachments", "u1/f1/x") is deleted
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<html>proxy page</html>"),
+        httpx.Response(200, json=["not", "an", "object"]),
+        httpx.Response(200, json={"signedURL": 42}),
+    ],
+)
+async def test_an_odd_signed_url_answer_is_a_storage_error(response: httpx.Response) -> None:
+    async with _client(httpx.MockTransport(lambda _: response)) as storage:
+        with pytest.raises(StorageError) as caught:
+            await storage.create_signed_url("note-attachments", "u1/f1/x", 60)
+    assert caught.value.code == "STORAGE_BAD_RESPONSE"

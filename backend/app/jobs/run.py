@@ -31,7 +31,12 @@ async def run(settings: JobSettings) -> bool:
             await drain_cleanup_jobs(engine, storage, batch_size=settings.cleanup_batch_size)
         except Exception as exc:  # one step's failure must not hide the others
             ok = False
-            log.error("job_step_failed", step="drain_cleanup_jobs", error=type(exc).__name__)
+            log.error(
+                "job_step_failed",
+                alert=True,
+                step="drain_cleanup_jobs",
+                error=type(exc).__name__,
+            )
     finally:
         await storage.aclose()
         await engine.dispose()

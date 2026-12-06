@@ -62,6 +62,7 @@ _AUDIT = text(
     "insert into app.audit_events (actor, action, subject_user_id, metadata)"
     " values (:actor, 'storage.object_deleted', :user_id, cast(:metadata as jsonb))"
 )
+_KEEPALIVE = text("select 1")
 _OLDEST = text(
     "select extract(epoch from now() - min(created_at))"
     " from app.storage_cleanup_jobs where status = 'pending'"
@@ -169,6 +170,10 @@ async def drain_cleanup_jobs(
         async with engine.begin() as conn:
             jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
         for job in jobs:
+            # Touch the lock's connection before each job: it keeps an idle-in-transaction or
+            # pooler idle limit from ending it unnoticed, and if it has been ended (so the lock
+            # is gone and another run may start), this raises and the run stops here.
+            await lock_conn.execute(_KEEPALIVE)
             result.processed += 1
             outcome = await _process(engine, storage, job)
             if outcome == "deleted":
