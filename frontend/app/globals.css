@@ -75,8 +75,10 @@
     --muted-foreground: 240 5% 70%;
     --accent: 240 3.7% 17%;
     --accent-foreground: 0 0% 96%;
-    --destructive: 0 75% 60%;
-    --destructive-foreground: 0 0% 98%;
+    /* Light red with dark text: 6:1 on the button (5:1 on hover), and readable as error text
+       on the dark background (WCAG AA; white on a red light enough for that was 3.6:1). */
+    --destructive: 0 75% 65%;
+    --destructive-foreground: 240 10% 5%;
     --border: 240 3.7% 18%;
     --input: 240 3.7% 24%;
     --ring: 213 94% 68%;

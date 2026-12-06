@@ -129,6 +129,15 @@ async def set_tags(
         await conn.execute(_TAG, params)
 
 
+_DELETE = text("delete from app.notes where id = :id and user_id = :user_id returning id")
+
+
+async def delete(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> bool:
+    """True if the note existed for this user. Tag links and attachment rows go with it (FK
+    cascades); the attachment trigger queues their objects for cleanup (US5)."""
+    return (await conn.execute(_DELETE, {"id": note_id, "user_id": user_id})).first() is not None
+
+
 async def current_version(
     conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID
 ) -> tuple[int, datetime] | None:

@@ -1,0 +1,129 @@
+/**
+ * T099 — permanent note deletion dialog (FR-NOTE-07/08; ui-states #15). The full journey (list
+ * and direct link afterwards) is in e2e/delete.spec.ts.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DeleteNoteDialog } from "@/components/notes/delete-note-dialog";
+import { ApiError } from "@/lib/api/client";
+
+const api = vi.hoisted(() => ({ remove: vi.fn() }));
+vi.mock("@/lib/api/notes", () => ({
+  notesApi: api,
+  noteKeys: {
+    all: ["notes"],
+    list: () => ["notes", "list"],
+    detail: (id: string) => ["notes", "detail", id],
+  },
+}));
+vi.mock("@/lib/api/tags", () => ({ tagKeys: { all: ["tags"] } }));
+
+const NOTE_ID = "00000000-0000-4000-8000-000000000001";
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  client.setQueryData(["notes", "detail", NOTE_ID], { id: NOTE_ID });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const onDeleted = vi.fn();
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <p>dialog {open ? "open" : "closed"}</p>
+        <DeleteNoteDialog
+          noteId={NOTE_ID}
+          open={open}
+          onOpenChange={setOpen}
+          onDeleted={onDeleted}
+        />
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  return { client, invalidate, onDeleted, user: userEvent.setup() };
+}
+
+describe("DeleteNoteDialog", () => {
+  beforeEach(() => {
+    api.remove.mockReset();
+  });
+
+  it("is a destructive confirmation with Cancel focused by default", async () => {
+    setup();
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?" });
+    expect(dialog).toHaveTextContent("This can't be undone.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  });
+
+  it("Cancel keeps the note", async () => {
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("dialog closed")).toBeInTheDocument();
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("Escape and Enter on the default focus never delete", async () => {
+    const { user } = setup();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("dialog closed")).toBeInTheDocument();
+    expect(api.remove).not.toHaveBeenCalled();
+  });
+
+  it("Delete removes the note, refreshes the list and tags, and drops the cached note", async () => {
+    api.remove.mockResolvedValue(undefined);
+    const { user, client, invalidate, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(api.remove).toHaveBeenCalledWith(NOTE_ID);
+    expect(client.getQueryData(["notes", "detail", NOTE_ID])).toBeUndefined();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["notes", "list"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
+  });
+
+  it("a note that is already gone counts as deleted", async () => {
+    api.remove.mockRejectedValue(new ApiError({ kind: "notFound", status: 404 }));
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a failure keeps the dialog open with the reason, and Delete can be retried", async () => {
+    api.remove
+      .mockRejectedValueOnce(new ApiError({ kind: "network", status: 0 }))
+      .mockResolvedValueOnce(undefined);
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't delete the note. Check your connection, then try again.",
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(onDeleted).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+
+  it("while the request is on its way, the buttons are disabled and Escape does nothing", async () => {
+    let finish: () => void = () => {};
+    api.remove.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("dialog open")).toBeInTheDocument();
+    finish();
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+});

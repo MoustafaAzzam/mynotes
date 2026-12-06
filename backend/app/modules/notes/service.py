@@ -154,6 +154,12 @@ async def save_note(
     raise NoteVersionConflict(current_version=latest[0], current_updated_at=latest[1])
 
 
+async def delete_note(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> None:
+    """Permanent delete (FR-NOTE-07); not owned or already gone is the same 404."""
+    if not await repo.delete(conn, user_id, note_id):
+        raise NotFound()
+
+
 async def list_notes(
     conn: AsyncConnection,
     user_id: uuid.UUID,

@@ -1,5 +1,5 @@
 """Notes routes (T071): `POST/GET /notes`, `GET/PATCH /notes/{note_id}` (contracts `createNote`,
-`listNotes`, `getNote`, `saveNote`). `DELETE` arrives with US4 (T101).
+`listNotes`, `getNote`, `saveNote`); `DELETE /notes/{note_id}` (`deleteNote`, T101).
 """
 
 from __future__ import annotations
@@ -94,3 +94,18 @@ async def save_note(
     note = await service.save_note(tx, user.id, note_id, if_match, body)
     response.headers["ETag"] = service.etag(note.version)
     return note
+
+
+@router.delete(
+    "/{note_id}",
+    operation_id="deleteNote",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses=_ERRORS | {429: {"description": "Too many"}},
+)
+@limiter.limit(LIMIT_WRITES)
+async def delete_note(
+    request: Request, note_id: uuid.UUID, user: CurrentUserDep, tx: UserTx
+) -> Response:
+    await service.delete_note(tx, user.id, note_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

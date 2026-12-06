@@ -77,6 +77,11 @@ export const notesApi = {
     });
     return res.data;
   },
+
+  /** Permanent delete (FR-NOTE-07): 204, or a `notFound` ApiError when it is already gone. */
+  async remove(noteId: string): Promise<void> {
+    await getApiClient().delete(`/api/v1/notes/${encodeURIComponent(noteId)}`);
+  },
 };
 
 export type NotesApi = typeof notesApi;

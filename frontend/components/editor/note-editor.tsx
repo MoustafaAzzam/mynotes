@@ -4,10 +4,10 @@
  * The note editor screen (T075–T077; frontend-spec §6; ui-states #4–#11).
  * Loaded with `next/dynamic` and `ssr: false` (components/editor/note-screens.tsx).
  */
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useId } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 
 import { ConflictPanel } from "@/components/editor/conflict-panel";
@@ -16,7 +16,14 @@ import { NoteMetaBar } from "@/components/editor/note-meta-bar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { SaveStatus } from "@/components/editor/save-status";
 import { DiscardChangesDialog } from "@/components/feedback/discard-changes-dialog";
+import { DeleteNoteDialog } from "@/components/notes/delete-note-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ApiError } from "@/lib/api/client";
@@ -112,6 +119,13 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
 
   const { fieldErrors, draft, status } = editor;
   const saving = status === "saving";
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const onDeleted = useCallback(() => {
+    toast.success("Note deleted.");
+    // Replace, so Back doesn't return to the deleted note; unsaved edits go with it (the
+    // dialog already said the deletion is permanent).
+    guard.router.replace(LIST_HREF);
+  }, [guard.router]);
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 sm:p-6">
@@ -135,6 +149,25 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
             {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
             Save
           </Button>
+          {editor.noteId && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More actions">
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={saving}
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => setDeleteOpen(true)}
+                >
+                  <Trash2 aria-hidden="true" />
+                  Delete note
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </div>
 
@@ -226,6 +259,14 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         onCopy={() => void copyMine()}
         onClose={() => guard.leave(LIST_HREF)}
       />
+      {editor.noteId && (
+        <DeleteNoteDialog
+          noteId={editor.noteId}
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          onDeleted={onDeleted}
+        />
+      )}
       <DiscardChangesDialog
         open={guard.confirmOpen}
         onStay={guard.stay}
