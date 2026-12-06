@@ -71,12 +71,13 @@ export function DeleteNoteDialog({
         throw error;
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       const detail = noteKeys.detail(noteId);
       // The note screen still watches this entry until the page has left, so the entry is
       // not removed (that would make it fetch the deleted note again). Its copy is marked as
       // old instead: it is never shown again, and a later visit asks the server.
-      void queryClient.cancelQueries({ queryKey: detail, exact: true });
+      // Wait for the cancel: a fetch reverted later would restore its fresh timestamp.
+      await queryClient.cancelQueries({ queryKey: detail, exact: true });
       queryClient.setQueryData(detail, (old: unknown) => old, { updatedAt: 0 });
       // Take it out of every cached list page at once, so the list never shows it again while
       // its refetch is on the way; then refetch for the true state (paging, counts).

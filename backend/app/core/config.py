@@ -40,6 +40,8 @@ class Settings(BaseSettings):
 
     # Present only on the cron job; the web service refuses to start with it (research R18).
     supabase_secret_key: SecretStr | None = None
+    # Likewise the owner database URL (bypasses RLS): read only to refuse it.
+    service_database_url: SecretStr | None = None
 
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
@@ -87,12 +89,16 @@ class Settings(BaseSettings):
         return f"{self.supabase_base_url}/auth/v1/.well-known/jwks.json"
 
     def assert_safe_for_web(self) -> None:
-        """The web process must never hold the privileged secret key (research R18)."""
-        if self.supabase_secret_key is not None:
-            raise ConfigError(
-                "SUPABASE_SECRET_KEY is set: it belongs to the cron job only. "
-                "Remove it from the web service environment."
-            )
+        """The web process must never hold privileged credentials (research R18)."""
+        for name, value in (
+            ("SUPABASE_SECRET_KEY", self.supabase_secret_key),
+            ("SERVICE_DATABASE_URL", self.service_database_url),
+        ):
+            if value is not None:
+                raise ConfigError(
+                    f"{name} is set: it belongs to the cron job only. "
+                    "Remove it from the web service environment."
+                )
 
 
 @lru_cache(maxsize=1)

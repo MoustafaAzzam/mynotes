@@ -1,8 +1,9 @@
 """T102 — the privileged job code stays out of the web service (research R2, R18).
 
-`app.jobs` holds the owner-role database engine and the Storage secret key. If any module in
-`app/core`, `app/modules` or `app/api` (or `app.main`) imported it, the web process could reach
-privileged access by accident. This test reads every source file's imports.
+`app.jobs` holds the owner-role database engine and the Storage secret key. If any other module
+of `app` imported it, the web process could reach privileged access by accident. This test reads
+every source file outside `app/jobs`: its imports, and any string naming `app.jobs` (e.g. for
+`importlib.import_module`).
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
-WEB_SIDE = [APP / "core", APP / "modules", APP / "api", APP / "main.py"]
+JOBS = APP / "jobs"
 
 
 def _package(path: Path, app_root: Path) -> list[str]:
@@ -36,14 +37,18 @@ def _imports(path: Path, app_root: Path = APP) -> set[str]:
                 base = ".".join([*parent, *([node.module] if node.module else [])])
             found.add(base)
             found.update(f"{base}.{alias.name}" for alias in node.names)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("app.jobs")
+        ):
+            found.add(node.value)  # a dynamic import by name
     return found
 
 
 def _web_files() -> list[Path]:
-    files: list[Path] = []
-    for root in WEB_SIDE:
-        files.extend([root] if root.is_file() else sorted(root.rglob("*.py")))
-    return files
+    """Everything the web service may load: all of `app` except `app/jobs`."""
+    return sorted(p for p in APP.rglob("*.py") if JOBS not in p.parents)
 
 
 def test_web_code_never_imports_the_jobs_package() -> None:
@@ -71,3 +76,16 @@ def test_the_check_would_catch_a_relative_import(tmp_path: Path) -> None:
     bad = notes / "service.py"
     bad.write_text("from ...jobs.service_db import create_service_engine\nfrom ... import jobs\n")
     assert {"app.jobs.service_db", "app.jobs"} <= _imports(bad, tmp_path)
+
+
+def test_every_web_side_package_is_checked() -> None:
+    """US4 review round 6: `app/integrations` (used by the API) was not checked."""
+    checked = {p.relative_to(APP).parts[0] for p in _web_files()}
+    assert {"core", "modules", "api", "integrations", "main.py"} <= checked
+    assert "jobs" not in checked
+
+
+def test_the_check_would_catch_a_dynamic_import(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.py"
+    bad.write_text('import importlib\nengine = importlib.import_module("app.jobs.service_db")\n')
+    assert "app.jobs.service_db" in _imports(bad, tmp_path)

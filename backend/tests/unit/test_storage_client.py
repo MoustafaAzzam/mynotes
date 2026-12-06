@@ -66,6 +66,18 @@ async def test_an_object_already_gone_is_not_an_error(response: httpx.Response) 
             "STORAGE_NO_BUCKET",
         ),
         (httpx.Response(403, json={"message": "nope"}), "STORAGE_AUTH"),
+        (  # the real local Storage answer to a bad key (US4 review round 6)
+            httpx.Response(
+                400,
+                json={
+                    "statusCode": "403",
+                    "error": "Unauthorized",
+                    "message": "Invalid Compact JWS",
+                    "code": "AccessDenied",
+                },
+            ),
+            "STORAGE_AUTH",
+        ),
         (httpx.Response(400, json={"message": "bad"}), "STORAGE_4XX"),
     ],
 )

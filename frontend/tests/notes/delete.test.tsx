@@ -113,6 +113,21 @@ describe("DeleteNoteDialog", () => {
     expect(data?.pages.map((p) => p.items.map((i) => i.id))).toEqual([[other], []]);
   });
 
+  it("a fetch of the note still on its way can't undo marking the copy as old (round 6)", async () => {
+    api.remove.mockResolvedValue(undefined);
+    const { user, client, onDeleted } = setup();
+    const key = ["notes", "detail", NOTE_ID];
+    // The note screen's refetch-on-open, still running when the delete succeeds.
+    void client
+      .fetchQuery({ queryKey: key, queryFn: () => new Promise(() => {}), staleTime: 0 })
+      .catch(() => {});
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0)); // let any late revert land
+    expect(client.getQueryState(key)?.dataUpdatedAt).toBe(0);
+    expect(client.getQueryState(key)?.fetchStatus).toBe("idle");
+  });
+
   it("if the page was left while the delete was on its way, it doesn't navigate (round 5)", async () => {
     let finish: () => void = () => {};
     api.remove.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));

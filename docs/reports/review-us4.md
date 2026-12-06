@@ -115,3 +115,21 @@ Both new tests failed against the round-4 code.
 
 **Results**: Backend 379 passed, 24 skipped; ruff, format and mypy clean. Frontend 224 unit
 tests; lint, typecheck and Prettier clean. E2E 126 passed.
+
+## Round 6: 3 important, 2 nits, all addressed
+
+Fresh-context `/code-review high 15751a6..HEAD` (432f67b).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | `cancelQueries` not awaited before marking the cached note old: a late revert could restore its fresh timestamp | Awaited. **Did not reproduce** on TanStack Query 5.108.4, which reverts at once (as round 5 noted); applied anyway because it costs nothing and protects against library changes | dialog test "a fetch of the note still on its way can't undo marking the copy as old" (passes before and after) |
+| 2 | important | With a non-service key, Storage hides objects and answers `NoSuchKey`, so jobs would be marked done while files stay | `JobSettings` accepts only a service key (`sb_secret_…`, or a legacy JWT with role `service_role`); the job doesn't start otherwise | `tests/unit/test_job_key.py` |
+| 3 | important | Storage reports a bad key as HTTP 400 with `statusCode: "403"` / `code: AccessDenied` in the body; it became `STORAGE_4XX`, so no immediate alert | `STORAGE_AUTH` also reads the body (checked against the real local Storage answer) | `test_other_client_errors_are_coded_and_not_retried` (real body added) |
+| 4 | nit | The import-boundary test skipped `app/integrations` and dynamic imports by name | Checks all of `app` except `app/jobs`, and any string naming `app.jobs` | `test_every_web_side_package_is_checked`, `test_the_check_would_catch_a_dynamic_import` |
+| 5 | nit | The web service would start with `SERVICE_DATABASE_URL` in its environment | `assert_safe_for_web` refuses it like the secret key | `test_the_web_service_refuses_the_owner_database_url` |
+
+The tests for #2, #3 and #5 failed against the round-5 code. The tests for #4 check the checker,
+so they don't depend on the app code.
+
+**Results**: Backend 389 passed, 24 skipped; ruff, format and mypy clean. Frontend 225 unit
+tests; lint, typecheck and Prettier clean. E2E 126 passed.

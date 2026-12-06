@@ -63,6 +63,17 @@ def _is_missing_object(res: httpx.Response) -> bool:
     return code == "NoSuchKey" or (code is None and body.get("error") == "not_found")
 
 
+def _is_auth_failure(res: httpx.Response) -> bool:
+    """Storage usually answers HTTP 400 and puts the real status in the body, e.g. a bad key:
+    `{"statusCode": "403", "error": "Unauthorized", "code": "AccessDenied"}` (local Storage)."""
+    if res.status_code in (401, 403):
+        return True
+    body = _json_body(res)
+    if body is None:
+        return False
+    return body.get("code") == "AccessDenied" or str(body.get("statusCode")) in ("401", "403")
+
+
 def _object_url_path(bucket: str, path: str) -> str:
     return f"/storage/v1/object/{quote(bucket, safe='')}/{quote(path, safe='/')}"
 
@@ -140,7 +151,7 @@ class StorageClient:
             return
         if _error_code(res) == "NoSuchBucket":
             raise StorageError("STORAGE_NO_BUCKET")
-        if res.status_code in (401, 403):
+        if _is_auth_failure(res):
             raise StorageError("STORAGE_AUTH")
         if res.status_code == 404:
             raise StorageError("STORAGE_UNEXPECTED_404")  # not Storage's own answer
