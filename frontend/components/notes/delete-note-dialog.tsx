@@ -7,6 +7,7 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
+import type { RefObject } from "react";
 
 import {
   AlertDialog,
@@ -35,12 +36,16 @@ export function DeleteNoteDialog({
   open,
   onOpenChange,
   onDeleted,
+  returnFocusTo,
 }: {
   noteId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called once the note is gone; the caller leaves the note's page. */
   onDeleted: () => void;
+  /** Where keyboard focus goes when the dialog closes (it was opened from a menu item that no
+   * longer exists by then). */
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
@@ -62,18 +67,27 @@ export function DeleteNoteDialog({
       onDeleted();
     },
   });
-  const pending = remove.isPending;
+  // Once deleted, the page is leaving: nothing in the dialog may run again (a second Delete
+  // would delete nothing but repeat the toast and the navigation).
+  const pending = remove.isPending || remove.isSuccess;
 
   return (
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
-        if (pending) return; // the request is on its way; its outcome decides
+        if (pending) return; // the request is on its way (or done); its outcome decides
         if (!next) remove.reset();
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          const target = returnFocusTo?.current;
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>Delete permanently?</AlertDialogTitle>
           <AlertDialogDescription>

@@ -31,9 +31,9 @@ BUCKET = "note-attachments"
 
 
 class FakeStorage:
-    """Answers per path: True deleted, False already gone (404), or raises StorageError."""
+    """Answers per path: True deleted, False already gone (404), or raises the exception."""
 
-    def __init__(self, answers: dict[str, bool | StorageError] | None = None, delay: float = 0):
+    def __init__(self, answers: dict[str, bool | BaseException] | None = None, delay: float = 0):
         self.answers = answers or {}
         self.delay = delay
         self.calls: list[tuple[str, str]] = []
@@ -43,7 +43,7 @@ class FakeStorage:
         if self.delay:
             await asyncio.sleep(self.delay)
         answer = self.answers.get(path, True)
-        if isinstance(answer, StorageError):
+        if isinstance(answer, BaseException):
             raise answer
         return answer
 
@@ -240,12 +240,59 @@ async def test_two_concurrent_runs_never_process_a_job_twice(service_engine: Asy
     for path in paths:
         await _job(service_engine, USER_A, path)
     storage = FakeStorage(delay=0.2)  # keeps the first run busy while the second starts
-
-    first, second = await asyncio.gather(
-        drain_cleanup_jobs(service_engine, storage),
-        drain_cleanup_jobs(service_engine, storage),
-    )
+    # Two cron runs are two processes, each with its own connection pool.
+    other_engine = create_service_engine(os.environ.get("SERVICE_DATABASE_URL", LOCAL_OWNER_URL))
+    try:
+        first, second = await asyncio.gather(
+            drain_cleanup_jobs(service_engine, storage),
+            drain_cleanup_jobs(other_engine, storage),
+        )
+    finally:
+        await other_engine.dispose()
 
     assert sorted(path for _, path in storage.calls) == sorted(paths)  # each exactly once
     assert {first.ran, second.ran} == {True, False}  # the second found the lock taken
     assert first.processed + second.processed == 4
+
+
+async def test_an_unexpected_error_fails_only_that_job(service_engine: AsyncEngine) -> None:
+    """US4 review: one odd error (not a StorageError) must not undo or block the others."""
+    paths = [f"{USER_A}/f{i}/x.png" for i in range(3)]
+    ids = [await _job(service_engine, USER_A, path) for path in paths]
+    storage = FakeStorage({paths[1]: RuntimeError("broken gzip body")})
+
+    result = await drain_cleanup_jobs(service_engine, storage)
+
+    assert (result.processed, result.deleted, result.failed) == (3, 2, 1)
+    assert (await _row(service_engine, ids[0]))["status"] == "completed"
+    assert (await _row(service_engine, ids[2]))["status"] == "completed"
+    stuck = await _row(service_engine, ids[1])
+    assert (stuck["status"], stuck["attempt_count"]) == ("pending", 1)
+    assert stuck["last_error_code"] == "UNEXPECTED"
+    assert float(str(stuck["wait_s"])) > 50  # backs off instead of heading every next batch
+
+
+async def test_work_done_before_a_crash_is_kept(service_engine: AsyncEngine) -> None:
+    """US4 review: each job is committed on its own, so a run that dies keeps what it did."""
+    paths = [f"{USER_A}/f{i}/x.png" for i in range(2)]
+    ids = [await _job(service_engine, USER_A, path) for path in paths]
+    storage = FakeStorage({paths[1]: asyncio.CancelledError()})  # the process is stopped
+
+    with pytest.raises(asyncio.CancelledError):
+        await drain_cleanup_jobs(service_engine, storage)
+
+    assert (await _row(service_engine, ids[0]))["status"] == "completed"
+    assert (await _row(service_engine, ids[1]))["status"] == "pending"
+    async with service_engine.connect() as conn:
+        audited = (
+            await conn.execute(
+                text(
+                    "select count(*) from app.audit_events"
+                    " where actor = 'job:cleanup' and metadata->>'job_id' = :id"
+                ),
+                {"id": str(ids[0])},
+            )
+        ).scalar_one()
+    assert audited == 1
+    # The lock went with the dead run: the next run can work.
+    assert (await drain_cleanup_jobs(service_engine, FakeStorage())).ran

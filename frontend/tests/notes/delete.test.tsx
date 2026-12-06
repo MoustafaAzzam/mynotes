@@ -90,6 +90,17 @@ describe("DeleteNoteDialog", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
   });
 
+  it("once deleted, the dialog's buttons stay disabled while the page leaves", async () => {
+    api.remove.mockResolvedValue(undefined);
+    const { user, onDeleted } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(api.remove).toHaveBeenCalledTimes(1);
+  });
+
   it("a note that is already gone counts as deleted", async () => {
     api.remove.mockRejectedValue(new ApiError({ kind: "notFound", status: 404 }));
     const { user, onDeleted } = setup();

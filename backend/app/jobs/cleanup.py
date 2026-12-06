@@ -1,11 +1,17 @@
 """Drain the Storage cleanup outbox (T104; research R10 / ADR-0004, R19).
 
-One run takes a transaction-level advisory lock, so overlapping cron runs never process the
-same jobs: a second run finds the lock taken and does nothing. Each due job is re-checked
-(the object must be the owner's exact object, under `{user_id}/`), then that one path is
-deleted through Storage with the secret key. An object that is already gone counts as done.
-A failure records a short code, backs off (1 min doubling, at most 6 h) and, from the tenth
-attempt, logs at error level with `alert=true` so log alerts can page.
+One run holds an advisory lock for its whole length, so overlapping cron runs never process
+the same jobs: a second run finds the lock taken and does nothing. The lock lives in a
+transaction kept open on its own connection (pooler-safe, unlike a session lock); the jobs
+themselves are handled on another connection.
+
+Each due job is re-checked (the object must be the owner's exact object, under `{user_id}/`),
+then that one path is deleted through Storage with the secret key, and the outcome is
+committed at once in the job's own short transaction. So work already done is kept when a
+later job fails or the process dies. An object that is already gone counts as done. A failure,
+including an unexpected one (code `UNEXPECTED`), records a short code, backs off (1 min
+doubling, at most 6 h) and, from the tenth attempt, logs at error level with `alert=true` so
+log alerts can page; the run goes on with the next job.
 
 Deleting in Storage and marking the job in Postgres are not one transaction (Art. IV.13): if
 the run dies in between, the job is still pending and the next run deletes again, which is
@@ -19,10 +25,10 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy import Row, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.logging import get_logger
 from app.integrations.supabase.storage import StorageError
@@ -39,15 +45,18 @@ _DUE = text(
     "select id, user_id, bucket_id, object_path, reason, attempt_count"
     " from app.storage_cleanup_jobs"
     " where status = 'pending' and next_attempt_at <= now()"
-    " order by next_attempt_at, id limit :limit for update skip locked"
+    " order by next_attempt_at, id limit :limit"
 )
+# Both updates apply only to a job still pending, so a job is never finished twice.
 _DONE = text(
     "update app.storage_cleanup_jobs set status = 'completed', completed_at = now(),"
-    " attempt_count = attempt_count + 1, last_error_code = null where id = :id"
+    " attempt_count = attempt_count + 1, last_error_code = null"
+    " where id = :id and status = 'pending' returning id"
 )
 _FAILED = text(
     "update app.storage_cleanup_jobs set attempt_count = :attempts,"
-    " last_error_code = :code, next_attempt_at = now() + :wait where id = :id"
+    " last_error_code = :code, next_attempt_at = now() + :wait"
+    " where id = :id and status = 'pending'"
 )
 _AUDIT = text(
     "insert into app.audit_events (actor, action, subject_user_id, metadata)"
@@ -90,15 +99,59 @@ def is_safe_path(user_id: uuid.UUID, path: str) -> bool:
 
 
 async def _fail(
-    conn: AsyncConnection, job_id: uuid.UUID, attempts: int, code: str, bucket: str
+    engine: AsyncEngine, job_id: uuid.UUID, attempts: int, code: str, bucket: str
 ) -> None:
+    """Record a failed attempt in its own transaction and log it (alerting when it persists)."""
     wait = MAX_BACKOFF if code == "UNSAFE_PATH" else backoff_delay(attempts)
-    await conn.execute(_FAILED, {"id": job_id, "attempts": attempts, "code": code, "wait": wait})
+    async with engine.begin() as conn:
+        await conn.execute(
+            _FAILED, {"id": job_id, "attempts": attempts, "code": code, "wait": wait}
+        )
     fields = {"job_id": str(job_id), "bucket": bucket, "attempts": attempts, "code": code}
     if attempts >= ALERT_AFTER_ATTEMPTS or code == "UNSAFE_PATH":
         log.error("cleanup_job_failing", alert=True, **fields)
     else:
         log.warning("cleanup_job_failed", **fields)
+
+
+async def _complete(engine: AsyncEngine, job: Row[Any], existed: bool) -> None:
+    """Mark the job done and audit it, together, in one short transaction."""
+    # Non-sensitive only: never the object path, which holds the file name.
+    metadata = json.dumps(
+        {
+            "bucket": job.bucket_id,
+            "job_id": str(job.id),
+            "reason": job.reason,
+            "already_gone": not existed,
+        }
+    )
+    async with engine.begin() as conn:
+        if (await conn.execute(_DONE, {"id": job.id})).first() is not None:
+            await conn.execute(
+                _AUDIT, {"actor": ACTOR, "user_id": job.user_id, "metadata": metadata}
+            )
+
+
+async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> str:
+    """One job, start to finish: 'deleted', 'already_gone' or 'failed'."""
+    attempts = job.attempt_count + 1
+    if not is_safe_path(job.user_id, job.object_path):
+        await _fail(engine, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
+        return "failed"
+    try:
+        existed = await storage.delete_object(job.bucket_id, job.object_path)
+        await _complete(engine, job, existed)
+    except StorageError as exc:
+        code = exc.code
+    except Exception as exc:  # anything else: this job backs off, the others still run
+        log.warning("cleanup_job_unexpected_error", job_id=str(job.id), error=type(exc).__name__)
+        code = "UNEXPECTED"
+    else:
+        return "deleted" if existed else "already_gone"
+    # If even this cannot be recorded (the database is down), the run stops here; every job
+    # finished so far is already committed.
+    await _fail(engine, job.id, attempts, code, job.bucket_id)
+    return "failed"
 
 
 async def drain_cleanup_jobs(
@@ -107,43 +160,25 @@ async def drain_cleanup_jobs(
     """Process up to `batch_size` due jobs; see the module docstring."""
     result = DrainResult()
     started = time.monotonic()
-    async with engine.begin() as conn:
-        if not (await conn.execute(_LOCK)).scalar_one():
+    # The lock's transaction stays open (and so the lock held) until the run ends.
+    async with engine.connect() as lock_conn, lock_conn.begin():
+        if not (await lock_conn.execute(_LOCK)).scalar_one():
             log.info("cleanup_skipped_locked")
             return result
         result.ran = True
-        jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
+        async with engine.begin() as conn:
+            jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
         for job in jobs:
             result.processed += 1
-            attempts = job.attempt_count + 1
-            if not is_safe_path(job.user_id, job.object_path):
-                result.failed += 1
-                await _fail(conn, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
-                continue
-            try:
-                existed = await storage.delete_object(job.bucket_id, job.object_path)
-            except StorageError as exc:
-                result.failed += 1
-                await _fail(conn, job.id, attempts, exc.code, job.bucket_id)
-                continue
-            if existed:
+            outcome = await _process(engine, storage, job)
+            if outcome == "deleted":
                 result.deleted += 1
-            else:
+            elif outcome == "already_gone":
                 result.already_gone += 1
-            await conn.execute(_DONE, {"id": job.id})
-            # Non-sensitive only: never the object path, which holds the file name.
-            metadata = json.dumps(
-                {
-                    "bucket": job.bucket_id,
-                    "job_id": str(job.id),
-                    "reason": job.reason,
-                    "already_gone": not existed,
-                }
-            )
-            await conn.execute(
-                _AUDIT, {"actor": ACTOR, "user_id": job.user_id, "metadata": metadata}
-            )
-        oldest = (await conn.execute(_OLDEST)).scalar_one()
+            else:
+                result.failed += 1
+        async with engine.connect() as conn:
+            oldest = (await conn.execute(_OLDEST)).scalar_one()
         result.oldest_pending_age_s = None if oldest is None else float(oldest)
     log.info(
         "cleanup_run",

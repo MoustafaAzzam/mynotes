@@ -357,6 +357,47 @@
             "description": "Too many"
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Delete Note",
+        "operationId": "deleteNote",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Note Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "404": {
+            "description": "Not found (or not yours)"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "429": {
+            "description": "Too many"
+          }
+        }
       }
     },
     "/api/v1/tags": {

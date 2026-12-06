@@ -7,7 +7,7 @@
 import { ArrowLeft, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConflictPanel } from "@/components/editor/conflict-panel";
@@ -97,11 +97,16 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
     ...editor.tagNames,
     ...Object.fromEntries((tagList.data ?? []).map((t) => [t.id, t.name])),
   };
+  // While the delete dialog is open (or its request is finishing) nothing may be saved: a save
+  // racing the delete would either land on a deleted note or write to one being deleted.
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deletingRef = useRef(false);
+  deletingRef.current = deleteOpen;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
         event.preventDefault(); // never the browser's "Save page"
-        void save();
+        if (!deletingRef.current) void save();
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -119,13 +124,14 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
 
   const { fieldErrors, draft, status } = editor;
   const saving = status === "saving";
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
+  const { leave } = guard;
   const onDeleted = useCallback(() => {
     toast.success("Note deleted.");
-    // Replace, so Back doesn't return to the deleted note; unsaved edits go with it (the
-    // dialog already said the deletion is permanent).
-    guard.router.replace(LIST_HREF);
-  }, [guard.router]);
+    // Unsaved edits go with the note without a "Discard?" question (the dialog already said
+    // the deletion is permanent). Replace, so Back doesn't return to the deleted note.
+    leave(LIST_HREF, { replace: true });
+  }, [leave]);
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4 sm:p-6">
@@ -150,9 +156,11 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
             Save
           </Button>
           {editor.noteId && (
-            <DropdownMenu>
+            // Not modal: the delete dialog opens from this menu, and a modal menu closing under
+            // a modal dialog can leave the page unclickable (a known Radix interaction).
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="More actions">
+                <Button ref={moreActionsRef} variant="ghost" size="icon" aria-label="More actions">
                   <MoreHorizontal className="size-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
@@ -265,6 +273,7 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
           onDeleted={onDeleted}
+          returnFocusTo={moreActionsRef}
         />
       )}
       <DiscardChangesDialog

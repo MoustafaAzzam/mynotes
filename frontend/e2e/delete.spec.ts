@@ -5,7 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-import { createNote, newAccount } from "./helpers/notes";
+import { badge, createNote, newAccount } from "./helpers/notes";
 
 // The journey signs up and creates two notes through the UI: allow 3× the default time.
 test.slow();
@@ -32,7 +32,9 @@ test("US4 delete: Cancel keeps the note; Delete removes it from the list and its
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/app/notes/${doomed}$`));
 
-  // Delete removes it and goes back to the list.
+  // Delete removes it and goes back to the list, even with unsaved edits (no "Discard?").
+  await page.getByPlaceholder("Title").fill("Delete me, edited");
+  await expect(badge(page)).toHaveText("Unsaved changes");
   await menu.click();
   await page.getByRole("menuitem", { name: "Delete note" }).click();
   await dialog.getByRole("button", { name: "Delete" }).click();
@@ -40,6 +42,7 @@ test("US4 delete: Cancel keeps the note; Delete removes it from the list and its
   await expect(page.getByText("Note deleted.")).toBeVisible();
   await expect(notes.getByText("Keep me")).toBeVisible();
   await expect(notes.getByText("Delete me")).toHaveCount(0);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
   // A direct link to the deleted note finds nothing.
   await page.goto(`/app/notes/${doomed}`);

@@ -1,14 +1,30 @@
-"""Settings for the cron job (research R18): the web settings plus the two privileged values
-that only the job may hold."""
+"""Settings for the cron job (research R18): only what the job uses, so its environment needs
+no web-only values (`DATABASE_URL`, the publishable key)."""
 
 from __future__ import annotations
 
-from pydantic import SecretStr
+from typing import Literal
 
-from app.core.config import Settings
+from pydantic import AnyHttpUrl, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class JobSettings(Settings):
+class JobSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        frozen=True,
+    )
+
+    environment: Literal["local", "test", "production"] = "local"
+    supabase_url: AnyHttpUrl
+    # The two privileged values only the job may hold (the web service refuses the secret key).
     service_database_url: SecretStr
-    supabase_secret_key: SecretStr  # required here (the web service refuses to start with it)
-    cleanup_batch_size: int = 100
+    supabase_secret_key: SecretStr
+    cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @property
+    def supabase_base_url(self) -> str:
+        return str(self.supabase_url).rstrip("/")

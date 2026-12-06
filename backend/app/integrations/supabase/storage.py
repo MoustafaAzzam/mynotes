@@ -94,8 +94,9 @@ class StorageClient:
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
-    async def _idempotent(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        """Send with bounded retries; only for calls that are safe to repeat."""
+    async def _idempotent(self, method: str, url: str, **kwargs: Any) -> tuple[httpx.Response, int]:
+        """Send with bounded retries; only for calls that are safe to repeat. Returns the final
+        response and how many attempts it took."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 res = await self._http.request(method, url, **kwargs)
@@ -109,19 +110,24 @@ class StorageClient:
                 elif res.status_code >= 500:
                     code = "STORAGE_5XX"
                 else:
-                    return res
+                    return res, attempt
             if attempt == MAX_ATTEMPTS:
                 raise StorageError(code)
             await self._sleep(0.2 * 2 ** (attempt - 1) * (1 + random.random()))  # noqa: S311 (jitter, not security)
         raise AssertionError("unreachable")  # pragma: no cover
 
     async def delete_object(self, bucket: str, path: str) -> bool:
-        """Delete exactly this object. True if deleted, False if it was already gone."""
-        res = await self._idempotent("DELETE", _object_url_path(bucket, path))
+        """Delete exactly this object. True if deleted, False if it was already gone.
+
+        After a retry, "missing" most likely means an earlier attempt deleted it and only its
+        answer was lost (timeout, 5xx), so that counts as deleted: False is reserved for an
+        object the first attempt already found missing.
+        """
+        res, attempts = await self._idempotent("DELETE", _object_url_path(bucket, path))
         if res.is_success:
             return True
         if _is_missing_object(res):
-            return False
+            return attempts > 1
         if res.status_code == 400 and _safe_json_code(res) == "NoSuchBucket":
             raise StorageError("STORAGE_NO_BUCKET")
         if res.status_code in (401, 403):
@@ -130,7 +136,7 @@ class StorageClient:
 
     async def create_signed_url(self, bucket: str, path: str, expires_in: int) -> str:
         """A time-limited download URL for one object (user calls; R9)."""
-        res = await self._idempotent(
+        res, _ = await self._idempotent(
             "POST",
             f"/storage/v1/object/sign/{quote(bucket, safe='')}/{quote(path, safe='/')}",
             json={"expiresIn": expires_in},

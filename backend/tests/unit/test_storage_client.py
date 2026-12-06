@@ -137,3 +137,12 @@ async def test_user_calls_carry_the_users_token_not_the_key() -> None:
     assert url == f"{BASE}/storage/v1/object/sign/b/u1/x?token=t"
     assert seen[0].headers["apikey"] == "sb_publishable_x"
     assert seen[0].headers["authorization"] == "Bearer user.jwt"
+
+
+async def test_missing_after_a_retry_counts_as_deleted() -> None:
+    """US4 review: the first attempt deleted it but its answer was lost; the audit must not say
+    "already gone"."""
+    answers = [httpx.Response(503), httpx.Response(400, json={"code": "NoSuchKey"})]
+
+    async with _client(httpx.MockTransport(lambda _: answers.pop(0))) as storage:
+        assert await storage.delete_object("note-attachments", "u1/f1/x") is True

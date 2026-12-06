@@ -282,7 +282,7 @@ requested ──objects under {user_id}/ removed (both buckets)──▶ storage
 ### Storage cleanup job
 ```text
 pending ──prefix verified, delete OK or 404──▶ completed
-   └── error ─▶ attempt_count+1, last_error_code, next_attempt_at = now() + min(2^attempts min, 6h) ─▶ pending  (alert log at attempts ≥ 10)
+   └── error ─▶ attempt_count+1, last_error_code, next_attempt_at = now() + min(2^(attempts−1) min, 6h) ─▶ pending  (alert log at attempts ≥ 10)
 ```
 
 ## Validation rules (API layer, mirrored in the client where useful)

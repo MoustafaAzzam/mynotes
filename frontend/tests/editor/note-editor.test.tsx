@@ -14,7 +14,13 @@ import { NoteEditor } from "@/components/editor/note-editor";
 import { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
 
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), create: vi.fn(), save: vi.fn() }));
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  create: vi.fn(),
+  save: vi.fn(),
+  remove: vi.fn(),
+}));
 vi.mock("@/lib/api/notes", () => ({
   notesApi: api,
   noteKeys: {
@@ -581,5 +587,47 @@ describe("tags (US3)", () => {
     await userEvent.type(await screen.findByLabelText("Find or create a tag"), "another");
     expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
     expect(screen.getByText("A note can have at most 50 tags.")).toBeInTheDocument();
+  });
+});
+
+describe("delete (US4)", () => {
+  async function openDelete() {
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete note" }));
+    return screen.findByRole("alertdialog", { name: "Delete permanently?" });
+  }
+
+  it("a new note has no delete action until it is saved", async () => {
+    renderEditor(null);
+    await contentBox();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+  });
+
+  it("with unsaved edits, deleting leaves for the list without asking to discard", async () => {
+    api.remove.mockResolvedValue(undefined);
+    renderEditor();
+    await userEvent.type(title(), "!");
+    const dialog = await openDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/app"));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog", { name: /discard/i })).not.toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("Note deleted.");
+  });
+
+  it("Ctrl+S does not save while the delete dialog is open", async () => {
+    renderEditor();
+    await userEvent.type(title(), "!");
+    await openDelete();
+    await userEvent.keyboard("{Control>}s{/Control}");
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it("closing the dialog returns focus to the More actions button", async () => {
+    renderEditor();
+    await contentBox();
+    const dialog = await openDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus());
   });
 });
