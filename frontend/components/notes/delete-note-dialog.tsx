@@ -5,7 +5,7 @@
  * dialog opens (Radix AlertDialog), so Enter or Escape never deletes by accident. A note that
  * is already gone (404) counts as deleted. Other failures keep the dialog open with a reason.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import type { RefObject } from "react";
 
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/client";
-import { noteKeys, notesApi } from "@/lib/api/notes";
+import { noteKeys, type NotePage, notesApi } from "@/lib/api/notes";
 import { tagKeys } from "@/lib/api/tags";
 
 function failureReason(error: unknown): string {
@@ -78,6 +78,19 @@ export function DeleteNoteDialog({
       // old instead: it is never shown again, and a later visit asks the server.
       void queryClient.cancelQueries({ queryKey: detail, exact: true });
       queryClient.setQueryData(detail, (old: unknown) => old, { updatedAt: 0 });
+      // Take it out of every cached list page at once, so the list never shows it again while
+      // its refetch is on the way; then refetch for the true state (paging, counts).
+      queryClient.setQueriesData<InfiniteData<NotePage>>({ queryKey: noteKeys.list() }, (data) =>
+        data
+          ? {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                items: page.items.filter((item) => item.id !== noteId),
+              })),
+            }
+          : data,
+      );
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
       void queryClient.invalidateQueries({ queryKey: tagKeys.all }); // note counts change
       onDeleted();

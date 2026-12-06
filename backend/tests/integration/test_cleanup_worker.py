@@ -2,7 +2,7 @@
 R19; data-model "app.storage_cleanup_jobs", "app.audit_events").
 
 Runs against the local database through the privileged service connection, with a fake
-Storage client so every answer (deleted, already gone, error) is under the test's control.
+Storage client so every answer (gone, or an error) is under the test's control.
 """
 
 from __future__ import annotations
@@ -31,21 +31,20 @@ BUCKET = "note-attachments"
 
 
 class FakeStorage:
-    """Answers per path: True deleted, False already gone (404), or raises the exception."""
+    """Per path: the object ends up gone (the default), or the given exception is raised."""
 
-    def __init__(self, answers: dict[str, bool | BaseException] | None = None, delay: float = 0):
+    def __init__(self, answers: dict[str, BaseException] | None = None, delay: float = 0):
         self.answers = answers or {}
         self.delay = delay
         self.calls: list[tuple[str, str]] = []
 
-    async def delete_object(self, bucket: str, path: str) -> bool:
+    async def delete_object(self, bucket: str, path: str) -> None:
         self.calls.append((bucket, path))
         if self.delay:
             await asyncio.sleep(self.delay)
-        answer = self.answers.get(path, True)
-        if isinstance(answer, BaseException):
+        answer = self.answers.get(path)
+        if answer is not None:
             raise answer
-        return answer
 
 
 async def _reset(engine: AsyncEngine) -> None:
@@ -134,7 +133,7 @@ async def test_drains_due_jobs_and_audits_each_deletion(service_engine: AsyncEng
     result = await drain_cleanup_jobs(service_engine, storage)
 
     assert result.ran
-    assert (result.processed, result.deleted, result.already_gone, result.failed) == (2, 2, 0, 0)
+    assert (result.processed, result.completed, result.failed) == (2, 2, 0)
     assert sorted(storage.calls) == sorted(
         [(BUCKET, f"{a}/f1/one.png"), (BUCKET, f"{b}/f2/two.pdf")]
     )
@@ -161,19 +160,12 @@ async def test_drains_due_jobs_and_audits_each_deletion(service_engine: AsyncEng
     for e in events:
         assert e.metadata["bucket"] == BUCKET
         assert "object_path" not in e.metadata  # file names never reach the audit trail
+        assert "already_gone" not in e.metadata  # not knowable after retries (US4 review)
 
     # A second run finds nothing due.
     again = await drain_cleanup_jobs(service_engine, storage)
     assert again.processed == 0
     assert len(storage.calls) == 2
-
-
-async def test_an_object_already_gone_counts_as_done(service_engine: AsyncEngine) -> None:
-    path = f"{USER_A}/f1/gone.png"
-    job_id = await _job(service_engine, USER_A, path)
-    result = await drain_cleanup_jobs(service_engine, FakeStorage({path: False}))
-    assert (result.deleted, result.already_gone, result.failed) == (0, 1, 0)
-    assert (await _row(service_engine, job_id))["status"] == "completed"
 
 
 async def test_a_failure_backs_off_and_records_only_a_code(service_engine: AsyncEngine) -> None:
@@ -263,7 +255,7 @@ async def test_an_unexpected_error_fails_only_that_job(service_engine: AsyncEngi
 
     result = await drain_cleanup_jobs(service_engine, storage)
 
-    assert (result.processed, result.deleted, result.failed) == (3, 2, 1)
+    assert (result.processed, result.completed, result.failed) == (3, 2, 1)
     assert (await _row(service_engine, ids[0]))["status"] == "completed"
     assert (await _row(service_engine, ids[2]))["status"] == "completed"
     stuck = await _row(service_engine, ids[1])
@@ -308,44 +300,3 @@ async def test_the_statement_timeout_is_set_per_transaction(service_engine: Asyn
             )
         ).scalar_one()
     assert startup == "0"  # the server default, i.e. nothing came with the connection
-
-
-async def test_a_deletion_that_could_not_be_recorded_is_audited_as_deleted(
-    service_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """US4 review round 3: Storage deleted it, then marking the job done failed. The retry finds
-    it missing, but it was this worker's deletion, not "already gone"."""
-    from app.jobs import cleanup
-
-    path = f"{USER_A}/f1/x.png"
-    job_id = await _job(service_engine, USER_A, path)
-    real_complete = cleanup._complete
-
-    async def failing_complete(*_: object) -> None:
-        raise ConnectionResetError("database connection dropped")
-
-    monkeypatch.setattr(cleanup, "_complete", failing_complete)
-    first = await drain_cleanup_jobs(service_engine, FakeStorage({path: True}))
-    assert first.failed == 1
-    row = await _row(service_engine, job_id)
-    assert (row["status"], row["last_error_code"]) == ("pending", "DELETED_NOT_RECORDED")
-
-    monkeypatch.setattr(cleanup, "_complete", real_complete)
-    async with service_engine.begin() as conn:  # due again now, not after the backoff
-        await conn.execute(
-            text("update app.storage_cleanup_jobs set next_attempt_at = now() where id = :id"),
-            {"id": job_id},
-        )
-    second = await drain_cleanup_jobs(service_engine, FakeStorage({path: False}))
-    assert (second.deleted, second.already_gone) == (1, 0)
-    async with service_engine.connect() as conn:
-        already_gone = (
-            await conn.execute(
-                text(
-                    "select metadata->>'already_gone' from app.audit_events"
-                    " where actor = 'job:cleanup' and metadata->>'job_id' = :id"
-                ),
-                {"id": str(job_id)},
-            )
-        ).scalar_one()
-    assert already_gone == "false"

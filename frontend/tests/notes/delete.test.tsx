@@ -95,6 +95,24 @@ describe("DeleteNoteDialog", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tags"] });
   });
 
+  it("the deleted note leaves every cached list page at once (US4 review round 4)", async () => {
+    api.remove.mockResolvedValue(undefined);
+    const { user, client, onDeleted } = setup();
+    const other = "00000000-0000-4000-8000-000000000002";
+    const listKey = ["notes", "list", { q: "", sort: "updated_at" }];
+    client.setQueryData(listKey, {
+      pages: [
+        { items: [{ id: other }, { id: NOTE_ID }], next_cursor: "c1" },
+        { items: [{ id: NOTE_ID }], next_cursor: null },
+      ],
+      pageParams: [null, "c1"],
+    });
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    const data = client.getQueryData<{ pages: { items: { id: string }[] }[] }>(listKey);
+    expect(data?.pages.map((p) => p.items.map((i) => i.id))).toEqual([[other], []]);
+  });
+
   it("once deleted, the dialog's buttons stay disabled while the page leaves", async () => {
     api.remove.mockResolvedValue(undefined);
     const { user, onDeleted } = setup();

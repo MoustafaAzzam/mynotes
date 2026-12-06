@@ -8,14 +8,16 @@ themselves are handled on another connection.
 Each due job is re-checked (the object must be the owner's exact object, under `{user_id}/`),
 then that one path is deleted through Storage with the secret key, and the outcome is
 committed at once in the job's own short transaction. So work already done is kept when a
-later job fails or the process dies. An object that is already gone counts as done. A failure,
+later job fails or the process dies. An object that is already missing counts as done: the
+goal is that it no longer exists, and whether this run or an earlier attempt removed it cannot
+be known reliably (a lost answer, a crash), so it isn't recorded (US4 review). A failure,
 including an unexpected one (code `UNEXPECTED`), records a short code, backs off (1 min
 doubling, at most 6 h) and, from the tenth attempt, logs at error level with `alert=true` so
 log alerts can page; the run goes on with the next job.
 
 Deleting in Storage and marking the job in Postgres are not one transaction (Art. IV.13): if
 the run dies in between, the job is still pending and the next run deletes again, which is
-then a no-op ("already gone").
+then a no-op.
 """
 
 from __future__ import annotations
@@ -36,15 +38,13 @@ from app.integrations.supabase.storage import StorageError
 log = get_logger("app.jobs.cleanup")
 
 ACTOR = "job:cleanup"
-# The object was deleted, but marking the job done failed; the retry audits it as deleted.
-DELETED_NOT_RECORDED = "DELETED_NOT_RECORDED"
 ALERT_AFTER_ATTEMPTS = 10
 MAX_BACKOFF = timedelta(hours=6)
 DEFAULT_BATCH = 100
 
 _LOCK = text("select pg_try_advisory_xact_lock(hashtextextended('app.jobs:drain_cleanup', 0))")
 _DUE = text(
-    "select id, user_id, bucket_id, object_path, reason, attempt_count, last_error_code"
+    "select id, user_id, bucket_id, object_path, reason, attempt_count"
     " from app.storage_cleanup_jobs"
     " where status = 'pending' and next_attempt_at <= now()"
     " order by next_attempt_at, id limit :limit"
@@ -72,15 +72,14 @@ _OLDEST = text(
 
 
 class ObjectDeleter(Protocol):
-    async def delete_object(self, bucket: str, path: str) -> bool: ...
+    async def delete_object(self, bucket: str, path: str) -> None: ...
 
 
 @dataclass
 class DrainResult:
     ran: bool = False  # False: another run holds the lock
     processed: int = 0
-    deleted: int = 0
-    already_gone: int = 0
+    completed: int = 0  # the object no longer exists
     failed: int = 0
     oldest_pending_age_s: float | None = None
 
@@ -117,7 +116,7 @@ async def _fail(
         log.warning("cleanup_job_failed", **fields)
 
 
-async def _complete(engine: AsyncEngine, job: Row[Any], existed: bool) -> None:
+async def _complete(engine: AsyncEngine, job: Row[Any]) -> None:
     """Mark the job done and audit it, together, in one short transaction."""
     # Non-sensitive only: never the object path, which holds the file name.
     metadata = json.dumps(
@@ -125,7 +124,6 @@ async def _complete(engine: AsyncEngine, job: Row[Any], existed: bool) -> None:
             "bucket": job.bucket_id,
             "job_id": str(job.id),
             "reason": job.reason,
-            "already_gone": not existed,
         }
     )
     async with engine.begin() as conn:
@@ -135,29 +133,26 @@ async def _complete(engine: AsyncEngine, job: Row[Any], existed: bool) -> None:
             )
 
 
-async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> str:
-    """One job, start to finish: 'deleted', 'already_gone' or 'failed'."""
+async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> bool:
+    """One job, start to finish. True when the object is confirmed gone and recorded."""
     attempts = job.attempt_count + 1
     if not is_safe_path(job.user_id, job.object_path):
         await _fail(engine, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
-        return "failed"
-    existed: bool | None = None
+        return False
     try:
-        existed = await storage.delete_object(job.bucket_id, job.object_path)
-        # A previous run deleted the object but could not record it: it was ours, not "gone".
-        existed = existed or job.last_error_code == DELETED_NOT_RECORDED
-        await _complete(engine, job, existed)
+        await storage.delete_object(job.bucket_id, job.object_path)
+        await _complete(engine, job)
     except StorageError as exc:
         code = exc.code
     except Exception as exc:  # anything else: this job backs off, the others still run
         log.warning("cleanup_job_unexpected_error", job_id=str(job.id), error=type(exc).__name__)
-        code = DELETED_NOT_RECORDED if existed else "UNEXPECTED"
+        code = "UNEXPECTED"
     else:
-        return "deleted" if existed else "already_gone"
+        return True
     # If even this cannot be recorded (the database is down), the run stops here; every job
     # finished so far is already committed.
     await _fail(engine, job.id, attempts, code, job.bucket_id)
-    return "failed"
+    return False
 
 
 async def drain_cleanup_jobs(
@@ -180,11 +175,8 @@ async def drain_cleanup_jobs(
             # is gone and another run may start), this raises and the run stops here.
             await lock_conn.execute(_KEEPALIVE)
             result.processed += 1
-            outcome = await _process(engine, storage, job)
-            if outcome == "deleted":
-                result.deleted += 1
-            elif outcome == "already_gone":
-                result.already_gone += 1
+            if await _process(engine, storage, job):
+                result.completed += 1
             else:
                 result.failed += 1
         async with engine.connect() as conn:
@@ -193,8 +185,7 @@ async def drain_cleanup_jobs(
     log.info(
         "cleanup_run",
         processed=result.processed,
-        deleted=result.deleted,
-        already_gone=result.already_gone,
+        completed=result.completed,
         failed=result.failed,
         oldest_pending_age_s=result.oldest_pending_age_s,
         duration_ms=round((time.monotonic() - started) * 1000, 1),

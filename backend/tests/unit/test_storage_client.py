@@ -29,7 +29,7 @@ async def test_delete_sends_the_secret_key_and_the_exact_encoded_path() -> None:
         return httpx.Response(200, json={"message": "Successfully deleted"})
 
     async with _client(httpx.MockTransport(handler)) as storage:
-        assert await storage.delete_object("note-attachments", "u1/f1/a b#c.pdf") is True
+        await storage.delete_object("note-attachments", "u1/f1/a b#c.pdf")
     (req,) = seen
     assert req.method == "DELETE"
     assert req.url.raw_path == b"/storage/v1/object/note-attachments/u1/f1/a%20b%23c.pdf"
@@ -55,7 +55,7 @@ async def test_delete_sends_the_secret_key_and_the_exact_encoded_path() -> None:
 )
 async def test_an_object_already_gone_is_not_an_error(response: httpx.Response) -> None:
     async with _client(httpx.MockTransport(lambda _: response)) as storage:
-        assert await storage.delete_object("note-attachments", "u1/f1/x") is False
+        await storage.delete_object("note-attachments", "u1/f1/x")  # no error: it's gone
 
 
 @pytest.mark.parametrize(
@@ -90,7 +90,7 @@ async def test_5xx_is_retried_then_succeeds() -> None:
     answers = [httpx.Response(503), httpx.Response(502), httpx.Response(200, json={})]
 
     async with _client(httpx.MockTransport(lambda _: answers.pop(0))) as storage:
-        assert await storage.delete_object("note-attachments", "u1/f1/x") is True
+        await storage.delete_object("note-attachments", "u1/f1/x")
     assert answers == []
 
 
@@ -140,15 +140,6 @@ async def test_user_calls_carry_the_users_token_not_the_key() -> None:
     assert seen[0].headers["authorization"] == "Bearer user.jwt"
 
 
-async def test_missing_after_a_retry_counts_as_deleted() -> None:
-    """US4 review: the first attempt deleted it but its answer was lost; the audit must not say
-    "already gone"."""
-    answers = [httpx.Response(503), httpx.Response(400, json={"code": "NoSuchKey"})]
-
-    async with _client(httpx.MockTransport(lambda _: answers.pop(0))) as storage:
-        assert await storage.delete_object("note-attachments", "u1/f1/x") is True
-
-
 @pytest.mark.parametrize(
     "response",
     [
@@ -169,20 +160,12 @@ MISSING = {"statusCode": "404", "code": "NoSuchKey"}
 
 
 @pytest.mark.parametrize(
-    ("first", "deleted"),
-    [
-        (httpx.ReadTimeout("answer lost"), True),
-        (httpx.RemoteProtocolError("connection dropped"), True),
-        (httpx.Response(503), True),
-        (httpx.ConnectError("refused"), False),
-        (httpx.ConnectTimeout("no route"), False),
-        (httpx.Response(429), False),
-    ],
+    "first",
+    [httpx.ReadTimeout("answer lost"), httpx.ConnectError("refused"), httpx.Response(503)],
 )
-async def test_missing_after_a_retry_is_deleted_only_if_the_first_attempt_could_have_run(
-    first: Exception | httpx.Response, deleted: bool
-) -> None:
-    """US4 review round 2: a 429 or refused connection never reached Storage."""
+async def test_missing_after_a_retry_is_done(first: Exception | httpx.Response) -> None:
+    """Whether the first attempt deleted it or it was already missing, it is gone: done. Which
+    of the two is not reported, since it can't be known (US4 review, rounds 1 to 4)."""
     answers: list[Exception | httpx.Response] = [first, httpx.Response(400, json=MISSING)]
 
     def handler(_: httpx.Request) -> httpx.Response:
@@ -192,7 +175,8 @@ async def test_missing_after_a_retry_is_deleted_only_if_the_first_attempt_could_
         return answer
 
     async with _client(httpx.MockTransport(handler)) as storage:
-        assert await storage.delete_object("note-attachments", "u1/f1/x") is deleted
+        await storage.delete_object("note-attachments", "u1/f1/x")
+    assert answers == []
 
 
 @pytest.mark.parametrize(
@@ -208,3 +192,21 @@ async def test_an_odd_signed_url_answer_is_a_storage_error(response: httpx.Respo
         with pytest.raises(StorageError) as caught:
             await storage.create_signed_url("note-attachments", "u1/f1/x", 60)
     assert caught.value.code == "STORAGE_BAD_RESPONSE"
+
+
+async def test_a_signed_url_keeps_a_base_path_intact() -> None:
+    """US4 review round 4: httpx adds a slash to a base URL with a path; no `//` in the link."""
+    response = httpx.Response(200, json={"signedURL": "/object/sign/b/u1/x?token=t"})
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    async with StorageClient.for_user(
+        "http://host/supabase/",
+        "pk",
+        "jwt",
+        transport=httpx.MockTransport(lambda _: response),
+        sleep=no_sleep,
+    ) as storage:
+        url = await storage.create_signed_url("b", "u1/x", 60)
+    assert url == "http://host/supabase/storage/v1/object/sign/b/u1/x?token=t"

@@ -74,3 +74,29 @@ Every new test failed against the round-2 code.
 
 **Results**: Backend 381 passed, 24 skipped; ruff, format and mypy clean. Frontend 222 unit
 tests; lint, typecheck and Prettier clean. E2E 126 passed.
+
+## Round 4: 1 important, 3 nits; the "already gone" detail removed
+
+Fresh-context `/code-review high 15751a6..HEAD` (6ad4f4b).
+
+Rounds 1 to 4 each found a new edge case in one detail of my own: telling "this run deleted
+the object" apart from "it was already missing" (`already_gone` in the audit metadata and run
+counters). The spec asks only for a `storage.object_deleted` event (data-model
+`audit_events.action`). The distinction can't be known reliably: an earlier attempt or run may
+have deleted the object and lost its answer. So the design changed instead of being patched
+again. `delete_object` now means "make sure it no longer exists", and the audit and counters
+record only that the object is gone. This removes round-1 #6, round-2 #4 and round-3 #2 along
+with this round's #1 and #2.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | The "ours, not already gone" hint was lost when a later failure overwrote `DELETED_NOT_RECORDED`, or when a run ended in an error after an attempt that may have deleted | Removed with the `already_gone` detail (see above) | `test_missing_after_a_retry_is_done`; the audit test checks there is no `already_gone` |
+| 2 | nit | `_may_have_run` counted write errors as "may have run" | Removed with the `already_gone` detail | — |
+| 3 | nit | Back on the list, the deleted note showed until the list refetched | The note is removed from every cached list page at once, then the list refetches | dialog test "the deleted note leaves every cached list page at once" |
+| 4 | nit | `create_signed_url` built `…//storage` when the Supabase URL has a path (httpx adds a slash) | Uses the base URL as given | `test_a_signed_url_keeps_a_base_path_intact` |
+
+The new tests for #3 and #4 failed against the round-3 code.
+
+**Results**: Backend 376 passed, 24 skipped (fewer tests: the ones for the removed detail
+went with it); ruff, format and mypy clean. Frontend 223 unit tests; lint, typecheck and
+Prettier clean. E2E 126 passed.

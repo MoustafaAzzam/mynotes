@@ -63,14 +63,6 @@ def _is_missing_object(res: httpx.Response) -> bool:
     return code == "NoSuchKey" or (code is None and body.get("error") == "not_found")
 
 
-# Failures after which the request may still have been carried out by Storage: the request was
-# sent, and only the answer is missing or is a server error. Not a refused connection or a 429.
-def _may_have_run(failure: BaseException | httpx.Response) -> bool:
-    if isinstance(failure, httpx.Response):
-        return failure.status_code >= 500
-    return not isinstance(failure, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
-
-
 def _object_url_path(bucket: str, path: str) -> str:
     return f"/storage/v1/object/{quote(bucket, safe='')}/{quote(path, safe='/')}"
 
@@ -85,8 +77,10 @@ class StorageClient:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        # Kept as given: httpx adds a trailing slash to a base URL with a path (signed URLs).
+        self._base_url = base_url.rstrip("/")
         self._http = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"),
+            base_url=self._base_url,
             timeout=TIMEOUT,
             transport=transport,
             headers={"apikey": api_key, "Authorization": f"Bearer {bearer or api_key}"},
@@ -114,45 +108,36 @@ class StorageClient:
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
-    async def _idempotent(
-        self, method: str, url: str, **kwargs: Any
-    ) -> tuple[httpx.Response, bool]:
-        """Send with bounded retries; only for calls that are safe to repeat. Returns the final
-        response and whether an earlier, failed attempt may still have been carried out."""
-        earlier_may_have_run = False
+    async def _idempotent(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Send with bounded retries; only for calls that are safe to repeat."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            failure: BaseException | httpx.Response
             try:
                 res = await self._http.request(method, url, **kwargs)
-            except httpx.TimeoutException as exc:
-                code, failure = "STORAGE_TIMEOUT", exc
-            except httpx.TransportError as exc:
-                code, failure = "STORAGE_NETWORK", exc
+            except httpx.TimeoutException:
+                code = "STORAGE_TIMEOUT"
+            except httpx.TransportError:
+                code = "STORAGE_NETWORK"
             else:
                 if res.status_code == 429:
-                    code, failure = "STORAGE_RATE_LIMITED", res
+                    code = "STORAGE_RATE_LIMITED"
                 elif res.status_code >= 500:
-                    code, failure = "STORAGE_5XX", res
+                    code = "STORAGE_5XX"
                 else:
-                    return res, earlier_may_have_run
-            earlier_may_have_run = earlier_may_have_run or _may_have_run(failure)
+                    return res
             if attempt == MAX_ATTEMPTS:
                 raise StorageError(code)
             await self._sleep(0.2 * 2 ** (attempt - 1) * (1 + random.random()))  # noqa: S311 (jitter, not security)
         raise AssertionError("unreachable")  # pragma: no cover
 
-    async def delete_object(self, bucket: str, path: str) -> bool:
-        """Delete exactly this object. True if deleted, False if it was already gone.
+    async def delete_object(self, bucket: str, path: str) -> None:
+        """Make sure exactly this object no longer exists: deleted now, or already missing.
 
-        "Missing" after an attempt that may have been carried out (the request was sent, but its
-        answer timed out or was a 5xx) most likely means that attempt deleted it, so it counts
-        as deleted. False means no attempt of ours can have deleted it.
+        Which of the two it was is deliberately not reported: after a retry it cannot be known
+        (an earlier attempt may have deleted it and only its answer was lost; US4 review).
         """
-        res, earlier_may_have_run = await self._idempotent("DELETE", _object_url_path(bucket, path))
-        if res.is_success:
-            return True
-        if _is_missing_object(res):
-            return earlier_may_have_run
+        res = await self._idempotent("DELETE", _object_url_path(bucket, path))
+        if res.is_success or _is_missing_object(res):
+            return
         if _error_code(res) == "NoSuchBucket":
             raise StorageError("STORAGE_NO_BUCKET")
         if res.status_code in (401, 403):
@@ -163,7 +148,7 @@ class StorageClient:
 
     async def create_signed_url(self, bucket: str, path: str, expires_in: int) -> str:
         """A time-limited download URL for one object (user calls; R9)."""
-        res, _ = await self._idempotent(
+        res = await self._idempotent(
             "POST",
             f"/storage/v1/object/sign/{quote(bucket, safe='')}/{quote(path, safe='/')}",
             json={"expiresIn": expires_in},
@@ -176,4 +161,4 @@ class StorageClient:
         signed = body.get("signedURL") if body else None
         if not isinstance(signed, str):
             raise StorageError("STORAGE_BAD_RESPONSE")
-        return f"{self._http.base_url}/storage/v1{signed}"
+        return f"{self._base_url}/storage/v1{signed}"
