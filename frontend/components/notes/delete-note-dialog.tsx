@@ -93,7 +93,9 @@ export function DeleteNoteDialog({
       );
       void queryClient.invalidateQueries({ queryKey: noteKeys.list() });
       void queryClient.invalidateQueries({ queryKey: tagKeys.all }); // note counts change
-      onDeleted();
+      // `onDeleted` (leaving the page) is not called here but per call, below: this handler
+      // still runs after the dialog has gone (the user pressed Back meanwhile), and leaving
+      // from wherever they are by then would be wrong (US4 review round 5).
     },
   });
   // Once deleted, the page is leaving: nothing in the dialog may run again (a second Delete
@@ -133,7 +135,8 @@ export function DeleteNoteDialog({
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <Button
             variant="destructive"
-            onClick={() => remove.mutate()}
+            // Per-call callbacks are skipped once the dialog has unmounted.
+            onClick={() => remove.mutate(undefined, { onSuccess: () => onDeleted() })}
             disabled={pending}
             aria-busy={pending}
           >

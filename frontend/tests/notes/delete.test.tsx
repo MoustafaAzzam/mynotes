@@ -43,12 +43,12 @@ function setup() {
       </>
     );
   }
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={client}>
       <Harness />
     </QueryClientProvider>,
   );
-  return { client, invalidate, onDeleted, user: userEvent.setup() };
+  return { client, invalidate, onDeleted, unmount, user: userEvent.setup() };
 }
 
 describe("DeleteNoteDialog", () => {
@@ -111,6 +111,17 @@ describe("DeleteNoteDialog", () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
     const data = client.getQueryData<{ pages: { items: { id: string }[] }[] }>(listKey);
     expect(data?.pages.map((p) => p.items.map((i) => i.id))).toEqual([[other], []]);
+  });
+
+  it("if the page was left while the delete was on its way, it doesn't navigate (round 5)", async () => {
+    let finish: () => void = () => {};
+    api.remove.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const { user, onDeleted, invalidate, unmount } = setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    unmount(); // e.g. the browser's Back button: the editor and its dialog are gone
+    finish();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["notes", "list"] }));
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 
   it("once deleted, the dialog's buttons stay disabled while the page leaves", async () => {

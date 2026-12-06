@@ -100,3 +100,18 @@ The new tests for #3 and #4 failed against the round-3 code.
 **Results**: Backend 376 passed, 24 skipped (fewer tests: the ones for the removed detail
 went with it); ruff, format and mypy clean. Frontend 223 unit tests; lint, typecheck and
 Prettier clean. E2E 126 passed.
+
+## Round 5: 1 important, 2 nits; 2 fixed, 1 kept on purpose
+
+Fresh-context `/code-review high 15751a6..HEAD` (feefd55).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | important | Pressing the browser's Back during a slow delete left the editor, but the delete's success still navigated to `/app` from wherever the user was, and could drop another note's unsaved typing without asking | Leaving the page is a per-call `mutate` callback, which TanStack skips after the dialog unmounts. The cache and list updates still run. | dialog test "if the page was left while the delete was on its way, it doesn't navigate" |
+| 2 | nit | A setup-level problem (wrong key, missing bucket, wrong base URL) failed every job but alerted only after ~8.5 h of backoff | `STORAGE_AUTH`, `STORAGE_NO_BUCKET` and `STORAGE_UNEXPECTED_404` alert on the first failure, like `UNSAFE_PATH` | `test_a_setup_problem_alerts_on_the_first_failure` (3 codes) |
+| 3 | nit | After deleting a note with unsaved edits, Forward returns to its address ("Note not found") | **Kept on purpose**, like round 2 #7: the address is left as forward history by the Back-button guard, and rewriting history further is riskier than a truthful "Note not found" | — |
+
+Both new tests failed against the round-4 code.
+
+**Results**: Backend 379 passed, 24 skipped; ruff, format and mypy clean. Frontend 224 unit
+tests; lint, typecheck and Prettier clean. E2E 126 passed.

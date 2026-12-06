@@ -300,3 +300,17 @@ async def test_the_statement_timeout_is_set_per_transaction(service_engine: Asyn
             )
         ).scalar_one()
     assert startup == "0"  # the server default, i.e. nothing came with the connection
+
+
+@pytest.mark.parametrize("code", ["STORAGE_AUTH", "STORAGE_NO_BUCKET", "STORAGE_UNEXPECTED_404"])
+async def test_a_setup_problem_alerts_on_the_first_failure(
+    service_engine: AsyncEngine, code: str
+) -> None:
+    """US4 review round 5: a wrong key, bucket or address fails every job; page at once."""
+    path = f"{USER_A}/f1/x.png"
+    await _job(service_engine, USER_A, path)
+    with capture_logs() as logs:
+        await drain_cleanup_jobs(service_engine, FakeStorage({path: StorageError(code)}))
+    alerts = [log for log in logs if log.get("alert") is True]
+    assert len(alerts) == 1
+    assert alerts[0]["code"] == code

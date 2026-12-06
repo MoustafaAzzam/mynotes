@@ -39,6 +39,12 @@ log = get_logger("app.jobs.cleanup")
 
 ACTOR = "job:cleanup"
 ALERT_AFTER_ATTEMPTS = 10
+# Failures that are about the setup, not one object (wrong key, missing bucket, wrong base URL)
+# or that must never happen (an unsafe path): every job would fail, so page on the first one
+# instead of after ~8.5 h of backoff (US4 review round 5).
+ALERT_AT_ONCE = frozenset(
+    {"UNSAFE_PATH", "STORAGE_AUTH", "STORAGE_NO_BUCKET", "STORAGE_UNEXPECTED_404"}
+)
 MAX_BACKOFF = timedelta(hours=6)
 DEFAULT_BATCH = 100
 
@@ -110,7 +116,7 @@ async def _fail(
             _FAILED, {"id": job_id, "attempts": attempts, "code": code, "wait": wait}
         )
     fields = {"job_id": str(job_id), "bucket": bucket, "attempts": attempts, "code": code}
-    if attempts >= ALERT_AFTER_ATTEMPTS or code == "UNSAFE_PATH":
+    if attempts >= ALERT_AFTER_ATTEMPTS or code in ALERT_AT_ONCE:
         log.error("cleanup_job_failing", alert=True, **fields)
     else:
         log.warning("cleanup_job_failed", **fields)
