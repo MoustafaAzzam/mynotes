@@ -19,6 +19,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
 import { useCallback, useMemo, useReducer, useRef } from "react";
 
+import type { Attachment } from "@/lib/api/attachments";
 import { ApiError } from "@/lib/api/client";
 import { type Note, noteKeys, notesApi } from "@/lib/api/notes";
 import { tagKeys } from "@/lib/api/tags";
@@ -55,6 +56,15 @@ interface State {
   /** Tag names seen on this note's server versions, so a chip has a name even when the tag
    * list doesn't (not loaded yet, or the tag was just deleted). */
   tagNames: Record<string, string>;
+  /** Details of every attachment this editor has seen (from the server or uploaded), by id. */
+  attachments: Record<string, Attachment>;
+}
+
+function withAttachments(
+  known: Record<string, Attachment>,
+  list: Attachment[],
+): Record<string, Attachment> {
+  return { ...known, ...Object.fromEntries(list.map((a) => [a.id, a])) };
 }
 
 function withTagNames(names: Record<string, string>, note: Note): Record<string, string> {
@@ -71,7 +81,9 @@ type Action =
   | { type: "conflict"; latest: Note }
   | { type: "deletedElsewhere" }
   | { type: "loadLatest" }
-  | { type: "useMine" };
+  | { type: "useMine" }
+  | { type: "addAttachment"; attachment: Attachment }
+  | { type: "removeAttachment"; id: string };
 
 function initialState(note: Note | null): State {
   const baseline = note ? draftFromNote(note) : emptyDraft();
@@ -90,6 +102,7 @@ function initialState(note: Note | null): State {
     updatedAt: note?.updated_at ?? null,
     contentRevision: 0,
     tagNames: note ? withTagNames({}, note) : {},
+    attachments: note ? withAttachments({}, note.attachments) : {},
   };
 }
 
@@ -121,6 +134,7 @@ function reducer(state: State, action: Action): State {
         createdAt: action.note.created_at,
         updatedAt: action.note.updated_at,
         tagNames: withTagNames(state.tagNames, action.note),
+        attachments: withAttachments(state.attachments, action.note.attachments),
       };
     }
     case "failed":
@@ -135,6 +149,7 @@ function reducer(state: State, action: Action): State {
         saving: false,
         conflict: action.latest,
         tagNames: withTagNames(state.tagNames, action.latest),
+        attachments: withAttachments(state.attachments, action.latest.attachments),
       };
     case "deletedElsewhere":
       return { ...state, saving: false, deletedElsewhere: true };
@@ -154,6 +169,25 @@ function reducer(state: State, action: Action): State {
         contentRevision: state.contentRevision + 1,
       };
     }
+    case "addAttachment": {
+      const { attachment } = action;
+      const ids = state.draft.attachmentIds;
+      return {
+        ...state,
+        attachments: { ...state.attachments, [attachment.id]: attachment },
+        draft: ids.includes(attachment.id)
+          ? state.draft
+          : { ...state.draft, attachmentIds: [...ids, attachment.id] },
+      };
+    }
+    case "removeAttachment":
+      return {
+        ...state,
+        draft: {
+          ...state.draft,
+          attachmentIds: state.draft.attachmentIds.filter((id) => id !== action.id),
+        },
+      };
     case "useMine": {
       if (!state.conflict) return state;
       // Rebase onto the server's current version: the next Save overwrites it deliberately.
@@ -189,6 +223,11 @@ export function isMissingTag(error: ApiError): boolean {
   return error.kind === "notFound" && error.details.field === "tag_ids";
 }
 
+/** A 404 about a file in the draft (expired or discarded upload), not about the note (US5). */
+export function isMissingAttachment(error: ApiError): boolean {
+  return error.kind === "notFound" && error.details.field === "attachment_ids";
+}
+
 function asApiError(error: unknown): ApiError {
   return error instanceof ApiError
     ? error
@@ -218,6 +257,14 @@ export interface NoteEditor {
   setTagIds(tagIds: string[]): void;
   /** Names of the tags on the last persisted note, by id. */
   tagNames: Record<string, string>;
+  /** Details of the draft's attachments (and any seen before), by id. */
+  attachments: Record<string, Attachment>;
+  /** Ids of the attachments saved with the note (status `attached` on the server). */
+  savedAttachmentIds: string[];
+  /** A finished upload joins the draft (saved with the note on the next Save). */
+  addAttachment(attachment: Attachment): void;
+  /** Leaves the draft; an attached one is deleted by the next Save (contract `saveNote`). */
+  removeAttachment(id: string): void;
   save(): Promise<void>;
   loadLatest(): void;
   useMine(): void;
@@ -300,7 +347,12 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
               : { type: "failed", error: reload },
           );
         }
-      } else if (error.kind === "notFound" && current.noteId && !isMissingTag(error)) {
+      } else if (
+        error.kind === "notFound" &&
+        current.noteId &&
+        !isMissingTag(error) &&
+        !isMissingAttachment(error)
+      ) {
         dispatch({ type: "deletedElsewhere" });
       } else if (isMissingTag(error)) {
         // The tag was deleted elsewhere: reload the tags so the picker marks which one.
@@ -346,6 +398,13 @@ export function useNoteEditor({ note = null }: { note?: Note | null } = {}): Not
     setColor: useCallback((color: NoteColor | null) => edit({ color }), [edit]),
     setTagIds: useCallback((tagIds: string[]) => edit({ tagIds }), [edit]),
     tagNames: state.tagNames,
+    attachments: state.attachments,
+    savedAttachmentIds: state.baseline.attachmentIds,
+    addAttachment: useCallback(
+      (attachment: Attachment) => dispatch({ type: "addAttachment", attachment }),
+      [],
+    ),
+    removeAttachment: useCallback((id: string) => dispatch({ type: "removeAttachment", id }), []),
     save,
     loadLatest: useCallback(() => dispatch({ type: "loadLatest" }), []),
     useMine: useCallback(() => dispatch({ type: "useMine" }), []),

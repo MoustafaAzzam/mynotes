@@ -23,10 +23,20 @@ from app.core.exceptions import (
     ValidationAppError,
 )
 from app.core.richtext import ContentTooLarge, validate_doc
+from app.modules.attachments import repo as attachments_repo
+from app.modules.attachments.filetypes import IMAGE_TYPES
 from app.modules.notes import cursor as cursors
 from app.modules.notes import repo
 from app.modules.notes.cursor import Order, Sort
-from app.modules.notes.schemas import Note, NoteCreate, NotePage, NoteSave, NoteSummary, TagRef
+from app.modules.notes.schemas import (
+    Attachment,
+    Note,
+    NoteCreate,
+    NotePage,
+    NoteSave,
+    NoteSummary,
+    TagRef,
+)
 from app.modules.tags import repo as tags_repo
 
 # A strong ETag holding the note version: "3" (an unquoted 3 is accepted too).
@@ -73,7 +83,10 @@ def _values(body: NoteCreate | NoteSave) -> repo.NoteValues:
 
 
 async def _check_associations(
-    conn: AsyncConnection, user_id: uuid.UUID, body: NoteCreate | NoteSave
+    conn: AsyncConnection,
+    user_id: uuid.UUID,
+    body: NoteCreate | NoteSave,
+    note_id: uuid.UUID | None = None,
 ) -> None:
     """404 unless every tag (and attachment) id is the caller's own, revealing nothing about
     ids that belong to someone else (data-model "Validation rules")."""
@@ -84,9 +97,15 @@ async def _check_associations(
             "A tag on this note no longer exists. Remove it, then save again.",
             details={"field": "tag_ids"},
         )
-    # Attachments arrive with US5; until then no attachment id can be owned.
-    if body.attachment_ids:
-        raise NotFound()
+    # Usable attachments: the caller's unexpired staged ones, and those already on this note
+    # (rows are locked until commit). Anything else (someone else's, discarded, expired, on
+    # another note) is the same 404.
+    usable = await attachments_repo.usable_ids(conn, user_id, note_id, body.attachment_ids)
+    if usable != set(body.attachment_ids):
+        raise NotFound(
+            "A file on this note is no longer available. Remove it, then save again.",
+            details={"field": "attachment_ids"},
+        )
 
 
 def _summary_fields(row: Row[Any]) -> dict[str, Any]:
@@ -97,7 +116,7 @@ def _summary_fields(row: Row[Any]) -> dict[str, Any]:
         "is_pinned": row.is_pinned,
         "color": row.color,
         "tags": [TagRef(**t) for t in repo.tags_of(row)],
-        "attachment_count": 0,
+        "attachment_count": row.attachment_count,
         "version": row.version,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
@@ -105,7 +124,10 @@ def _summary_fields(row: Row[Any]) -> dict[str, Any]:
 
 
 def _note(row: Row[Any]) -> Note:
-    return Note(**_summary_fields(row), content=repo.content_of(row), attachments=[])
+    attachments = [
+        Attachment(**a, is_image=a["content_type"] in IMAGE_TYPES) for a in repo.attachments_of(row)
+    ]
+    return Note(**_summary_fields(row), content=repo.content_of(row), attachments=attachments)
 
 
 async def _load(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) -> Note:
@@ -120,6 +142,7 @@ async def create_note(conn: AsyncConnection, user_id: uuid.UUID, body: NoteCreat
     await _check_associations(conn, user_id, body)
     note_id = await repo.insert(conn, user_id, values)
     await repo.set_tags(conn, user_id, note_id, body.tag_ids)
+    await attachments_repo.set_for_note(conn, user_id, note_id, body.attachment_ids)
     return await _load(conn, user_id, note_id)
 
 
@@ -141,10 +164,12 @@ async def save_note(
     current = await repo.current_version(conn, user_id, note_id)
     if current is None:
         raise NotFound()
-    await _check_associations(conn, user_id, body)
+    await _check_associations(conn, user_id, body, note_id)
     if await repo.save(conn, user_id, note_id, expected, values):
-        # Same transaction as the note row: pin, color, tags and content commit together.
+        # Same transaction as the note row: pin, color, tags, attachments and content commit
+        # together. Attachments left out are deleted (their files queued for cleanup).
         await repo.set_tags(conn, user_id, note_id, body.tag_ids)
+        await attachments_repo.set_for_note(conn, user_id, note_id, body.attachment_ids)
         return await _load(conn, user_id, note_id)
     # Zero rows: someone saved (or deleted) since the client loaded it. Re-select to tell the
     # two apart (R7).

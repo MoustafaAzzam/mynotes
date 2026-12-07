@@ -222,3 +222,83 @@ async def test_a_signed_url_keeps_a_base_path_intact() -> None:
     ) as storage:
         url = await storage.create_signed_url("b", "u1/x", 60)
     assert url == "http://host/supabase/storage/v1/object/sign/b/u1/x?token=t"
+
+
+# --- uploads (US5) ------------------------------------------------------------------------------
+
+
+def _user_client(handler: httpx.MockTransport) -> StorageClient:
+    return StorageClient.for_user(BASE, "sb_publishable_test", "user.jwt", transport=handler)
+
+
+async def test_upload_acts_as_the_user_and_never_overwrites() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"Key": "note-attachments/u/a/x.png"})
+
+    async with _user_client(httpx.MockTransport(handler)) as storage:
+        await storage.upload_object("note-attachments", "u/a/x.png", b"bytes", "image/png")
+    (req,) = seen
+    assert req.method == "POST"
+    assert req.url.raw_path == b"/storage/v1/object/note-attachments/u/a/x.png"
+    assert req.headers["authorization"] == "Bearer user.jwt"
+    assert req.headers["apikey"] == "sb_publishable_test"
+    assert req.headers["content-type"] == "image/png"
+    assert req.headers["x-upsert"] == "false"
+    assert req.content == b"bytes"
+
+
+@pytest.mark.parametrize(
+    ("response", "code"),
+    [
+        (
+            httpx.Response(400, json={"statusCode": "413", "error": "Payload too large"}),
+            "STORAGE_TOO_LARGE",
+        ),
+        (
+            httpx.Response(400, json={"statusCode": "415", "code": "InvalidMimeType"}),
+            "STORAGE_TYPE",
+        ),
+        (httpx.Response(400, json={"statusCode": "409", "code": "Duplicate"}), "STORAGE_DUPLICATE"),
+        (httpx.Response(400, json={"statusCode": "403", "code": "AccessDenied"}), "STORAGE_AUTH"),
+        (
+            httpx.Response(400, json={"statusCode": "404", "code": "NoSuchBucket"}),
+            "STORAGE_NO_BUCKET",
+        ),
+        (httpx.Response(429), "STORAGE_RATE_LIMITED"),
+        (httpx.Response(502), "STORAGE_5XX"),
+        (httpx.Response(400, json={"statusCode": "400"}), "STORAGE_4XX"),
+    ],
+)
+async def test_upload_failures_have_stable_codes(response: httpx.Response, code: str) -> None:
+    async with _user_client(httpx.MockTransport(lambda _r: response)) as storage:
+        with pytest.raises(StorageError) as caught:
+            await storage.upload_object("note-attachments", "u/a/x.png", b"b", "image/png")
+    assert caught.value.code == code
+
+
+async def test_upload_is_sent_once_even_on_a_5xx() -> None:
+    """Not idempotent: a lost answer may mean the object exists (see `upload_object`)."""
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    async with _user_client(httpx.MockTransport(handler)) as storage:
+        with pytest.raises(StorageError):
+            await storage.upload_object("note-attachments", "u/a/x.png", b"b", "image/png")
+    assert calls == 1
+
+
+async def test_signed_url_can_name_the_download() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"signedURL": "/object/sign/b/u/a/x.pdf?token=t"})
+
+    async with _user_client(httpx.MockTransport(handler)) as storage:
+        url = await storage.create_signed_url("b", "u/a/x.pdf", 60, download_as="تقرير 1.pdf")
+    assert url.startswith(f"{BASE}/storage/v1/object/sign/b/u/a/x.pdf?token=t&download=")
+    assert " " not in url and "تقرير" not in url  # percent-encoded

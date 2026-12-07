@@ -157,8 +157,51 @@ class StorageClient:
             raise StorageError("STORAGE_UNEXPECTED_404")  # not Storage's own answer
         raise StorageError("STORAGE_4XX")
 
-    async def create_signed_url(self, bucket: str, path: str, expires_in: int) -> str:
-        """A time-limited download URL for one object (user calls; R9)."""
+    async def upload_object(self, bucket: str, path: str, data: bytes, content_type: str) -> None:
+        """Store a new object (user calls; never overwrites: `x-upsert: false`).
+
+        Sent once, not retried: if the answer is lost the object may exist, so a retry could
+        only fail as a duplicate. The caller removes the staged row on any failure, and that
+        queues the exact path for cleanup, so a half-known upload never stays behind.
+        """
+        try:
+            res = await self._http.post(
+                _object_url_path(bucket, path),
+                content=data,
+                headers={
+                    "Content-Type": content_type,
+                    "x-upsert": "false",
+                    "Cache-Control": "private, max-age=0",
+                },
+            )
+        except httpx.TimeoutException as exc:
+            raise StorageError("STORAGE_TIMEOUT") from exc
+        except httpx.TransportError as exc:
+            raise StorageError("STORAGE_NETWORK") from exc
+        if res.is_success:
+            return
+        status = str((_json_body(res) or {}).get("statusCode", res.status_code))
+        if res.status_code == 429 or status == "429":
+            raise StorageError("STORAGE_RATE_LIMITED")
+        if res.status_code >= 500:
+            raise StorageError("STORAGE_5XX")
+        if _error_code(res) == "NoSuchBucket":
+            raise StorageError("STORAGE_NO_BUCKET")
+        if status == "413" or _error_code(res) == "EntityTooLarge":
+            raise StorageError("STORAGE_TOO_LARGE")
+        if status == "415" or _error_code(res) == "InvalidMimeType":
+            raise StorageError("STORAGE_TYPE")
+        if status == "409" or _error_code(res) in {"Duplicate", "ResourceAlreadyExists"}:
+            raise StorageError("STORAGE_DUPLICATE")
+        if _is_auth_failure(res):
+            raise StorageError("STORAGE_AUTH")
+        raise StorageError("STORAGE_4XX")
+
+    async def create_signed_url(
+        self, bucket: str, path: str, expires_in: int, *, download_as: str | None = None
+    ) -> str:
+        """A time-limited download URL for one object (user calls; R9). With `download_as`,
+        Storage serves it as a download (`Content-Disposition: attachment`) under that name."""
         res = await self._idempotent(
             "POST",
             f"/storage/v1/object/sign/{quote(bucket, safe='')}/{quote(path, safe='/')}",
@@ -172,4 +215,7 @@ class StorageClient:
         signed = body.get("signedURL") if body else None
         if not isinstance(signed, str):
             raise StorageError("STORAGE_BAD_RESPONSE")
-        return f"{self._base_url}/storage/v1{signed}"
+        url = f"{self._base_url}/storage/v1{signed}"
+        if download_as is not None:
+            url += ("&" if "?" in url else "?") + "download=" + quote(download_as, safe="")
+        return url

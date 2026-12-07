@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -14,7 +15,7 @@ from app.core.db import user_transaction
 from app.core.db_errors import sqlstate_of
 from app.core.exceptions import AppError, NotFound, ServiceUnavailable, ValidationAppError
 from app.core.logging import get_logger
-from app.core.security import CurrentUserDep
+from app.core.security import CurrentUser, CurrentUserDep
 
 log = get_logger("mynotes.db")
 
@@ -29,15 +30,15 @@ def get_engine(request: Request) -> AsyncEngine:
     return engine
 
 
-async def get_user_tx(
-    user: CurrentUserDep,
-    engine: Annotated[AsyncEngine, Depends(get_engine)],
-    settings: Annotated[Settings, Depends(get_settings_dep)],
+@asynccontextmanager
+async def user_tx_scope(
+    engine: AsyncEngine, user: CurrentUser, settings: Settings
 ) -> AsyncIterator[AsyncConnection]:
-    """`user_tx`: one transaction per request, executing as the verified user (research R2).
+    """One transaction as the verified user (research R2), with errors mapped the API way.
 
     Connection failures and timeouts map to 503 SERVICE_UNAVAILABLE (research R19). Writes are
-    never retried here; the client decides.
+    never retried here; the client decides. Most routes use it through `UserTx`; a route that
+    must commit part of its work before calling another service (uploads) opens its own.
     """
     try:
         async with user_transaction(engine, user.claims, settings.db_statement_timeout) as conn:
@@ -51,6 +52,16 @@ async def get_user_tx(
         if mapped is not None:
             raise mapped from exc
         raise
+
+
+async def get_user_tx(
+    user: CurrentUserDep,
+    engine: Annotated[AsyncEngine, Depends(get_engine)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> AsyncIterator[AsyncConnection]:
+    """`user_tx`: one transaction per request, executing as the verified user."""
+    async with user_tx_scope(engine, user, settings) as conn:
+        yield conn
 
 
 # SQLSTATE class 23 (integrity constraint violation) means the request's data broke a database
@@ -93,3 +104,4 @@ def db_error_to_app_error(exc: DBAPIError) -> AppError | None:
 # failed COMMIT would still have returned 200 (Phase 2 review finding).
 UserTx = Annotated[AsyncConnection, Depends(get_user_tx, scope="function")]
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
+EngineDep = Annotated[AsyncEngine, Depends(get_engine)]

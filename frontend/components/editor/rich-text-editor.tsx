@@ -5,12 +5,12 @@
  * It reports every change as ProseMirror JSON; the stored format is never HTML (R6).
  * `revision` changes when the content is replaced from outside (Load latest).
  */
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useRef } from "react";
 
 import { EditorToolbar } from "@/components/editor/toolbar";
-import { editorExtensions } from "@/lib/editor/extensions";
+import { reactEditorExtensions } from "@/lib/editor/react-extensions";
 import { cn } from "@/lib/utils";
 
 const EDITOR_ID = "note-content";
@@ -21,12 +21,15 @@ export function RichTextEditor({
   onChange,
   invalid,
   describedBy,
+  onEditor,
 }: {
   content: JSONContent;
   revision: number;
   onChange: (content: JSONContent) => void;
   invalid: boolean;
   describedBy?: string;
+  /** The Tiptap editor once it exists (null when it goes away): for inserting attachments. */
+  onEditor?: (editor: Editor | null) => void;
 }) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -34,7 +37,7 @@ export function RichTextEditor({
   // Tiptap's React hook re-applies these options on every render, so the accessibility
   // attributes stay in step with `invalid` and `describedBy`.
   const editor = useEditor({
-    extensions: editorExtensions(),
+    extensions: reactEditorExtensions(),
     content,
     // Never render the editor on the server (the screen is also loaded with ssr: false).
     immediatelyRender: false,
@@ -52,6 +55,13 @@ export function RichTextEditor({
     },
     onUpdate: ({ editor: e }) => onChangeRef.current(e.getJSON()),
   });
+
+  const onEditorRef = useRef(onEditor);
+  onEditorRef.current = onEditor;
+  useEffect(() => {
+    onEditorRef.current?.(editor ?? null);
+    return () => onEditorRef.current?.(null);
+  }, [editor]);
 
   // Replace the content when asked to (not on every keystroke: the editor owns typing).
   const lastRevision = useRef(revision);

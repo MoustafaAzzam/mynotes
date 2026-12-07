@@ -28,11 +28,24 @@ _TAGS = (
     " from app.note_tags nt join app.tags t on t.id = nt.tag_id and t.user_id = nt.user_id"
     " where nt.note_id = n.id and nt.user_id = n.user_id), '[]'::json) as tags"
 )
+_ATTACHMENT_COUNT = (
+    "(select count(*) from app.note_attachments a"
+    " where a.note_id = n.id and a.user_id = n.user_id) as attachment_count"
+)
+# The note's attachments, oldest first, as a JSON array of Attachment fields (US5).
+_ATTACHMENTS = (
+    "coalesce((select json_agg(json_build_object('id', a.id,"
+    " 'original_filename', a.original_filename, 'content_type', a.content_type,"
+    " 'size_bytes', a.size_bytes, 'status', a.status, 'created_at', a.created_at)"
+    "  order by a.created_at, a.id)"
+    " from app.note_attachments a where a.note_id = n.id and a.user_id = n.user_id),"
+    " '[]'::json) as attachments"
+)
 _SUMMARY_COLUMNS = (
     "n.id, n.title, left(n.content_text, 200) as snippet, n.color, n.is_pinned, n.version,"
-    f" n.created_at, n.updated_at, {_TAGS}"
+    f" n.created_at, n.updated_at, {_TAGS}, {_ATTACHMENT_COUNT}"
 )
-_COLUMNS = f"{_SUMMARY_COLUMNS}, n.content"
+_COLUMNS = f"{_SUMMARY_COLUMNS}, n.content, {_ATTACHMENTS}"
 
 
 @dataclass(frozen=True)
@@ -247,6 +260,12 @@ def content_of(row: Row[Any]) -> dict[str, Any]:
     """asyncpg returns jsonb as text unless a codec is set; accept both."""
     value = row.content
     loaded: dict[str, Any] = json.loads(value) if isinstance(value, str) else value
+    return loaded
+
+
+def attachments_of(row: Row[Any]) -> list[dict[str, Any]]:
+    value = row.attachments
+    loaded: list[dict[str, Any]] = json.loads(value) if isinstance(value, str) else value
     return loaded
 
 

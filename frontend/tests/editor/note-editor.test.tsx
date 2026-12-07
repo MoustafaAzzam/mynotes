@@ -48,6 +48,9 @@ const tagsApiMock = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 vi.mock("@/lib/api/tags", () => ({ tagsApi: tagsApiMock, tagKeys: { all: ["tags"] } }));
+// The attachments module (US5) reaches the real client only when a call is made; these tests
+// make none, so the client factory just must not load the app config.
+vi.mock("@/lib/api", () => ({ getApiClient: vi.fn() }));
 const router = {
   push: vi.fn(),
   replace: vi.fn(),

@@ -10,6 +10,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import type { Editor as TiptapEditor } from "@tiptap/core";
+
+import { AttachmentList } from "@/components/attachments/attachment-list";
+import { AttachmentPicker } from "@/components/attachments/attachment-picker";
 import { ConflictPanel } from "@/components/editor/conflict-panel";
 import { DeletedElsewhereDialog } from "@/components/editor/deleted-elsewhere-dialog";
 import { NoteMetaBar } from "@/components/editor/note-meta-bar";
@@ -26,10 +30,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { type Attachment, ATTACHMENTS_MAX, attachmentsApi } from "@/lib/api/attachments";
 import type { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
-import { isMissingTag, useNoteEditor } from "@/lib/hooks/useNoteEditor";
+import { isMissingAttachment, isMissingTag, useNoteEditor } from "@/lib/hooks/useNoteEditor";
+import { downloadAttachment } from "@/lib/attachments/download";
+import { insertAttachmentNode, removeAttachmentNodes } from "@/lib/editor/attachment-nodes";
+import { AttachmentDetailsContext } from "@/lib/editor/nodes/attachment-context";
+import { useAttachmentUploads } from "@/lib/hooks/useAttachmentUploads";
 import { useUnsavedChangesGuard } from "@/lib/hooks/useUnsavedChangesGuard";
 import { draftText, TITLE_MAX } from "@/lib/notes/draft";
 
@@ -42,9 +51,13 @@ function saveErrorReason(error: ApiError): string {
     case "rateLimited":
       return "Too many requests, try again shortly.";
     case "notFound":
-      return isMissingTag(error)
-        ? "A tag on this note was deleted. Remove it from the note, then save again."
-        : "Something this note refers to no longer exists.";
+      if (isMissingTag(error)) {
+        return "A tag on this note was deleted. Remove it from the note, then save again.";
+      }
+      if (isMissingAttachment(error)) {
+        return "A file on this note is no longer available. Remove it, then save again.";
+      }
+      return "Something this note refers to no longer exists.";
     case "validation":
       return "MyNotes didn't accept this note. Check it, then try again.";
     default:
@@ -121,6 +134,41 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
       toast.error("Couldn't copy. Select the text and copy it yourself.");
     }
   }, [editor.draft]);
+
+  // Attachments (US5). A finished upload joins the draft and appears in the body; Remove takes
+  // it out of both. A file that was never saved is discarded on the server at once (else the
+  // expiry job removes it); a saved one is deleted by the next Save.
+  const tiptap = useRef<TiptapEditor | null>(null);
+  const onEditor = useCallback((instance: TiptapEditor | null) => {
+    tiptap.current = instance;
+  }, []);
+  const { addAttachment, removeAttachment, savedAttachmentIds } = editor;
+  const onUploaded = useCallback(
+    (attachment: Attachment) => {
+      addAttachment(attachment);
+      if (tiptap.current && !tiptap.current.isDestroyed) {
+        insertAttachmentNode(tiptap.current, attachment);
+      }
+    },
+    [addAttachment],
+  );
+  const uploads = useAttachmentUploads({
+    attachedCount: editor.draft.attachmentIds.length,
+    onUploaded,
+  });
+  const onRemoveAttachment = useCallback(
+    (id: string) => {
+      if (tiptap.current && !tiptap.current.isDestroyed) removeAttachmentNodes(tiptap.current, id);
+      removeAttachment(id);
+      if (!savedAttachmentIds.includes(id)) {
+        attachmentsApi.discard(id).catch(() => undefined); // expires within 24 h anyway
+      }
+    },
+    [removeAttachment, savedAttachmentIds],
+  );
+  const draftAttachments = editor.draft.attachmentIds
+    .map((id) => editor.attachments[id])
+    .filter((a): a is Attachment => a !== undefined);
 
   const { fieldErrors, draft, status } = editor;
   const saving = status === "saving";
@@ -232,20 +280,44 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         onTagsChange={editor.setTagIds}
       />
 
-      <div className="grid gap-1.5">
-        <RichTextEditor
-          content={draft.content}
-          revision={editor.contentRevision}
-          onChange={editor.setContent}
-          invalid={Boolean(fieldErrors.content)}
-          describedBy={fieldErrors.content ? contentError : undefined}
+      <AttachmentDetailsContext.Provider value={editor.attachments}>
+        <div className="grid gap-1.5">
+          <RichTextEditor
+            onEditor={onEditor}
+            content={draft.content}
+            revision={editor.contentRevision}
+            onChange={editor.setContent}
+            invalid={Boolean(fieldErrors.content)}
+            describedBy={fieldErrors.content ? contentError : undefined}
+          />
+          {fieldErrors.content && (
+            <p id={contentError} className="text-sm text-destructive">
+              {fieldErrors.content}
+            </p>
+          )}
+        </div>
+      </AttachmentDetailsContext.Provider>
+
+      <section aria-label="Files" className="grid gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <AttachmentPicker
+            onFiles={uploads.add}
+            disabled={draft.attachmentIds.length >= ATTACHMENTS_MAX}
+          />
+          <span className="text-xs text-muted-foreground">
+            Images, PDF, text, CSV and Office files up to 10 MB.
+          </span>
+        </div>
+        <AttachmentList
+          attachments={draftAttachments}
+          savedIds={savedAttachmentIds}
+          uploads={uploads.items}
+          onRemove={onRemoveAttachment}
+          onDownload={(id) => void downloadAttachment(id)}
+          onRetry={uploads.retry}
+          onCancel={uploads.remove}
         />
-        {fieldErrors.content && (
-          <p id={contentError} className="text-sm text-destructive">
-            {fieldErrors.content}
-          </p>
-        )}
-      </div>
+      </section>
 
       {editor.createdAt && editor.updatedAt && (
         <p className="text-xs text-muted-foreground">

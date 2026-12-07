@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.exceptions import ServiceUnavailable
 from app.core.logging import get_logger
 from app.integrations.supabase.jwks import JWKSClient
+from app.modules.attachments.router import router as attachments_router
 from app.modules.notes.router import router as notes_router
 from app.modules.tags.router import router as tags_router
 
@@ -85,3 +86,4 @@ async def get_readiness(request: Request) -> ReadyResponse:
 
 api_router.include_router(notes_router)
 api_router.include_router(tags_router)
+api_router.include_router(attachments_router)

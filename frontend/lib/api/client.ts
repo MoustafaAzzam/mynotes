@@ -109,6 +109,8 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | null | undefined>;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Upload progress from 0 to 1. Sends with XMLHttpRequest, which (unlike fetch) reports it. */
+  onUploadProgress?: (fraction: number) => void;
 }
 
 export interface ApiResponse<T> {
@@ -298,6 +300,9 @@ export class ApiClient {
       body = JSON.stringify(options.body);
     }
     try {
+      if (options.onUploadProgress && typeof XMLHttpRequest !== "undefined") {
+        return await sendWithProgress(method, url, headers, body, options);
+      }
       return await this.fetchImpl(url, {
         method,
         headers,
@@ -317,4 +322,63 @@ export class ApiClient {
       });
     }
   }
+}
+
+/** fetch() cannot report upload progress; XHR can. The answer is turned into a Response so the
+ * client handles it exactly like a fetch answer (401 refresh, error envelope, JSON). */
+function sendWithProgress(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body: BodyInit | undefined,
+  options: RequestOptions,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abortError = () => new DOMException("Request cancelled", "AbortError");
+    if (options.signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => xhr.abort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const done = () => options.signal?.removeEventListener("abort", onAbort);
+
+    xhr.open(method, url);
+    xhr.withCredentials = false;
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onUploadProgress?.(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      done();
+      const responseHeaders = new Headers();
+      for (const line of xhr
+        .getAllResponseHeaders()
+        .trim()
+        .split(/[\r\n]+/)) {
+        const at = line.indexOf(":");
+        if (at > 0) responseHeaders.append(line.slice(0, at).trim(), line.slice(at + 1).trim());
+      }
+      const nullBody = xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+      resolve(
+        new Response(nullBody ? null : xhr.responseText, {
+          status: xhr.status,
+          statusText: xhr.statusText,
+          headers: responseHeaders,
+        }),
+      );
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new TypeError("Network error"));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(abortError());
+    };
+    xhr.send((body ?? null) as XMLHttpRequestBodyInit | null); // only FormData reaches here
+  });
 }
