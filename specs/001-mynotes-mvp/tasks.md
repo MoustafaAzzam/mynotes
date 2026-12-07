@@ -247,7 +247,7 @@ it; stored objects are removed reliably by the cleanup worker.
 - [x] T103 [P] [US4] Implement the Storage client `backend/app/integrations/supabase/storage.py` (user-JWT operations for API use; secret-key delete for jobs only; timeouts 3 s/15 s; bounded retries on idempotent calls only — research R19)
 - [x] T104 [US4] Implement `backend/app/jobs/cleanup.py` (`drain_cleanup_jobs`: advisory lock, batch, prefix re-check, delete exact path, backoff min(2^(n−1) min, 6 h), alert log at ≥ 10 attempts, audit events per data-model `audit_events.action`) and entrypoint `backend/app/jobs/run.py` (runs steps; structured run counters)
 - [x] T105 [US4] Implement delete UI: menu action + `frontend/components/notes/delete-note-dialog.tsx` (ui-states #15), list/cache invalidation, navigation away from deleted note
-- [ ] T106 [US4] US4 review: fresh-context `/code-review` (Art. I.5, IV.13, V.9; FR-NOTE-07/08; ADR-0004); report `docs/reports/review-us4.md`; resolve blocking/major
+- [x] T106 [US4] US4 review: fresh-context `/code-review` (Art. I.5, IV.13, V.9; FR-NOTE-07/08; ADR-0004); report `docs/reports/review-us4.md`; resolve blocking/major
 
 **Checkpoint**: deletion works; worker runs locally via `uv run python -m app.jobs.run`.
 

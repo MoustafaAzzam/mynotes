@@ -314,3 +314,18 @@ async def test_a_setup_problem_alerts_on_the_first_failure(
     alerts = [log for log in logs if log.get("alert") is True]
     assert len(alerts) == 1
     assert alerts[0]["code"] == code
+
+
+async def test_a_setup_problem_stops_the_run_after_one_job(service_engine: AsyncEngine) -> None:
+    """US4 review round 7: one alert, not one per job; the others keep their backoff."""
+    paths = [f"{USER_A}/f{i}/x.png" for i in range(3)]
+    ids = [await _job(service_engine, USER_A, path) for path in paths]
+    storage = FakeStorage({path: StorageError("STORAGE_AUTH") for path in paths})
+    with capture_logs() as logs:
+        result = await drain_cleanup_jobs(service_engine, storage)
+    assert (result.processed, result.failed) == (1, 1)
+    assert len(storage.calls) == 1
+    assert len([log for log in logs if log.get("alert") is True]) == 1
+    for job_id in ids[1:]:
+        row = await _row(service_engine, job_id)
+        assert (row["attempt_count"], row["last_error_code"]) == (0, None)

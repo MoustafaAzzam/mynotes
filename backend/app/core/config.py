@@ -94,7 +94,7 @@ class Settings(BaseSettings):
             ("SUPABASE_SECRET_KEY", self.supabase_secret_key),
             ("SERVICE_DATABASE_URL", self.service_database_url),
         ):
-            if value is not None:
+            if value is not None and value.get_secret_value():  # blank counts as unset
                 raise ConfigError(
                     f"{name} is set: it belongs to the cron job only. "
                     "Remove it from the web service environment."

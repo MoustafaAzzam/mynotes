@@ -133,3 +133,22 @@ so they don't depend on the app code.
 
 **Results**: Backend 389 passed, 24 skipped; ruff, format and mypy clean. Frontend 225 unit
 tests; lint, typecheck and Prettier clean. E2E 126 passed.
+
+## Round 7: no important findings, 6 nits; the gate closes
+
+Fresh-context `/code-review high 15751a6..HEAD` (dc74627). No blocking or important findings,
+so the T106 gate closes. The three cheap nits were fixed; three are recorded as follow-ups.
+
+| # | Severity | Finding | Outcome | Test |
+|---|----------|---------|---------|------|
+| 1 | nit | A setup-wide failure (bad key, bucket, address) failed and alerted on every job in the batch and pushed all their backoffs | **Fixed**: the run stops after the first such failure (one alert); the other jobs keep their attempts and backoff | `test_a_setup_problem_stops_the_run_after_one_job` |
+| 2 | nit | Running the job locally needs the privileged values, but in `backend/.env` they stop the API from starting | **Fixed**: the job also reads `backend/.env.jobs` (git-ignored), the API reads only `.env`; `.env.example` explains it | `test_the_job_reads_env_jobs_and_the_web_service_does_not` |
+| 3 | nit | A blank `SERVICE_DATABASE_URL=` or `SUPABASE_SECRET_KEY=` stopped the web service | **Fixed**: blank counts as unset | `test_a_blank_privileged_variable_counts_as_unset` |
+| 4 | nit | An `UNSAFE_PATH` job stays pending forever (alerting every 6 h) | **Follow-up**: needs a terminal status (migration). Such a job can only come from a bug in a trigger; it is alerted, and an operator removes it by hand. Revisit with US5's triggers. | — |
+| 5 | nit | Completed jobs are never deleted | **Follow-up**: add a retention step (e.g. delete completed rows after 30 days; each deletion is in `audit_events`) with US5's `purge_expired_staged`. | — |
+| 6 | nit | A 429 ignores `Retry-After` | **Follow-up**: the job retries on its next run with backoff anyway; honour `Retry-After` when US5 adds user-facing Storage calls. | — |
+
+The three new tests failed against the round-6 code.
+
+**Results**: Backend 392 passed, 24 skipped; ruff, format and mypy clean. Frontend unchanged
+since round 6 (225 unit, 126 E2E); the delete journey re-run passes in all 6 projects.

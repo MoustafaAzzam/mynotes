@@ -42,9 +42,8 @@ ALERT_AFTER_ATTEMPTS = 10
 # Failures that are about the setup, not one object (wrong key, missing bucket, wrong base URL)
 # or that must never happen (an unsafe path): every job would fail, so page on the first one
 # instead of after ~8.5 h of backoff (US4 review round 5).
-ALERT_AT_ONCE = frozenset(
-    {"UNSAFE_PATH", "STORAGE_AUTH", "STORAGE_NO_BUCKET", "STORAGE_UNEXPECTED_404"}
-)
+SETUP_FAILURES = frozenset({"STORAGE_AUTH", "STORAGE_NO_BUCKET", "STORAGE_UNEXPECTED_404"})
+ALERT_AT_ONCE = SETUP_FAILURES | {"UNSAFE_PATH"}
 MAX_BACKOFF = timedelta(hours=6)
 DEFAULT_BATCH = 100
 
@@ -139,12 +138,13 @@ async def _complete(engine: AsyncEngine, job: Row[Any]) -> None:
             )
 
 
-async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> bool:
-    """One job, start to finish. True when the object is confirmed gone and recorded."""
+async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> str | None:
+    """One job, start to finish. None when the object is confirmed gone and recorded, else the
+    failure code."""
     attempts = job.attempt_count + 1
     if not is_safe_path(job.user_id, job.object_path):
         await _fail(engine, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
-        return False
+        return "UNSAFE_PATH"
     try:
         await storage.delete_object(job.bucket_id, job.object_path)
         await _complete(engine, job)
@@ -154,11 +154,11 @@ async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -
         log.warning("cleanup_job_unexpected_error", job_id=str(job.id), error=type(exc).__name__)
         code = "UNEXPECTED"
     else:
-        return True
+        return None
     # If even this cannot be recorded (the database is down), the run stops here; every job
     # finished so far is already committed.
     await _fail(engine, job.id, attempts, code, job.bucket_id)
-    return False
+    return code
 
 
 async def drain_cleanup_jobs(
@@ -181,10 +181,17 @@ async def drain_cleanup_jobs(
             # is gone and another run may start), this raises and the run stops here.
             await lock_conn.execute(_KEEPALIVE)
             result.processed += 1
-            if await _process(engine, storage, job):
+            code = await _process(engine, storage, job)
+            if code is None:
                 result.completed += 1
-            else:
-                result.failed += 1
+                continue
+            result.failed += 1
+            if code in SETUP_FAILURES:
+                # Every other job would fail the same way, so stop here. The one alert was
+                # logged for this job; the others keep their attempts and backoff, so they run
+                # as soon as the setup is fixed (US4 review round 7).
+                log.warning("cleanup_run_stopped", code=code)
+                break
         async with engine.connect() as conn:
             oldest = (await conn.execute(_OLDEST)).scalar_one()
         result.oldest_pending_age_s = None if oldest is None else float(oldest)

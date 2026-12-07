@@ -13,7 +13,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class JobSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # The privileged values live in `.env.jobs` locally: the web service, which reads
+        # `.env`, refuses to start while they are there (US4 review round 7).
+        env_file=(".env", ".env.jobs"),
         env_file_encoding="utf-8",
         extra="ignore",
         frozen=True,
