@@ -8,6 +8,7 @@ no stored objects for users A and B.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import uuid
@@ -21,15 +22,19 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.db import user_transaction
 from app.integrations.supabase.storage import StorageClient, StorageError
 from app.jobs.service_db import create_service_engine
 from app.main import create_app
+from app.modules.notes import service as notes_service
+from app.modules.notes.schemas import NoteSave
 from tests.integration.conftest import (
     USER_A,
     USER_B,
     AuthHeaders,
     MintToken,
     _local_settings,
+    claims_for,
     paragraph_doc,
     save_body,
 )
@@ -76,7 +81,13 @@ async def _clean(owner: AsyncEngine) -> None:
             text("delete from app.note_attachments where user_id in (:a, :b)"),
             {"a": USER_A, "b": USER_B},
         )
-        await conn.execute(text("delete from app.storage_cleanup_jobs"))
+        await conn.execute(
+            text(
+                "delete from app.storage_cleanup_jobs"
+                " where split_part(object_path, '/', 1) in (:a, :b)"
+            ),
+            {"a": str(USER_A), "b": str(USER_B)},
+        )
 
 
 @pytest.fixture
@@ -136,7 +147,11 @@ async def _object_names(owner: AsyncEngine, user_id: uuid.UUID) -> list[str]:
 async def _queued(owner: AsyncEngine) -> list[str]:
     async with owner.connect() as conn:
         rows = await conn.execute(
-            text("select object_path from app.storage_cleanup_jobs where status = 'pending'")
+            text(
+                "select object_path from app.storage_cleanup_jobs where status = 'pending'"
+                " and split_part(object_path, '/', 1) in (:a, :b)"
+            ),
+            {"a": str(USER_A), "b": str(USER_B)},
         )
         return [r.object_path for r in rows]
 
@@ -535,3 +550,33 @@ async def test_office_documents_are_accepted(
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
     assert body["content_type"].endswith("wordprocessingml.document")
+
+
+async def test_a_stale_save_racing_a_newer_one_still_gets_the_conflict(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders, engine: AsyncEngine
+) -> None:
+    """US5 review round 2: while device A's save (removing file X) is still open, device B's
+    stale save waits for it and then gets 409, not "file no longer available"."""
+    a = auth_headers(USER_A)
+    image = await _staged(api, a)
+    note = (await api.post(NOTES, json=save_body(attachment_ids=[image["id"]]), headers=a)).json()
+    v1 = f'"{note["version"]}"'
+    note_id = uuid.UUID(note["id"])
+
+    async with user_transaction(engine, claims_for(USER_A)) as conn:
+        # Device A's save, not yet committed: it holds the note's lock.
+        await notes_service.save_note(
+            conn, USER_A, note_id, v1, NoteSave(**save_body(attachment_ids=[]))
+        )
+        stale = asyncio.create_task(
+            api.patch(
+                f"{NOTES}/{note['id']}",
+                json=save_body("Old copy", attachment_ids=[image["id"]]),
+                headers=a | {"If-Match": v1},
+            )
+        )
+        await asyncio.sleep(1.0)  # B is now waiting for A's lock
+        assert not stale.done()
+    res = await asyncio.wait_for(stale, timeout=15)
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "NOTE_VERSION_CONFLICT"

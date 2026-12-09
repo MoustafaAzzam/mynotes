@@ -24,6 +24,7 @@ JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 64
 GIF = b"GIF89a" + b"\x00" * 64
 WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 64
 PDF = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n" + b"\x00" * 32
+ASCII_PDF = b"%PDF-1.4" + bytes([10]) + b"1 0 obj <<>> endobj %%EOF"
 EXE = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff" + b"\x00" * 64
 # A real 1x1 animated PNG (acTL chunk): filetype reports image/apng.
 APNG = base64.b64decode(
@@ -92,6 +93,8 @@ def test_a_renamed_executable_is_rejected() -> None:
         (b"\xff\xfe\x00bad", "notes.txt", "text/plain"),  # not UTF-8
         (b"text\x00with nul", "notes.txt", "text/plain"),
         (EXE, "notes.txt", "text/plain"),  # a binary format posing as text (not UTF-8)
+        # An all-ASCII PDF is still a PDF, even named .txt (US5 review round 2).
+        (ASCII_PDF, "report.txt", "text/plain"),
         (ooxml("word/document.xml"), "sheet.xlsx", XLSX),  # wrong kind of OOXML
         (ooxml("word/document.xml", content_types=False), "letter.docx", DOCX),
         (b"PK\x03\x04 not really a zip", "letter.docx", DOCX),

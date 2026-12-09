@@ -96,6 +96,11 @@ _SAVE = text(
 _CURRENT_VERSION = text(
     "select version, updated_at from app.notes where id = :id and user_id = :user_id"
 )
+# Same, locking the note until commit: a save checks the version and then the attachments, and
+# a concurrent save must not slip in between (US5 review round 2).
+_CURRENT_VERSION_FOR_UPDATE = text(
+    "select version, updated_at from app.notes where id = :id and user_id = :user_id for update"
+)
 
 _UUIDS = ARRAY(UUID(as_uuid=True))
 
@@ -152,10 +157,12 @@ async def delete(conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID) 
 
 
 async def current_version(
-    conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID
+    conn: AsyncConnection, user_id: uuid.UUID, note_id: uuid.UUID, *, lock: bool = False
 ) -> tuple[int, datetime] | None:
-    """(version, updated_at) if the note exists for this user, else None."""
-    row = (await conn.execute(_CURRENT_VERSION, {"id": note_id, "user_id": user_id})).one_or_none()
+    """(version, updated_at) if the note exists for this user, else None. With `lock`, the
+    note row stays locked until the transaction ends."""
+    query = _CURRENT_VERSION_FOR_UPDATE if lock else _CURRENT_VERSION
+    row = (await conn.execute(query, {"id": note_id, "user_id": user_id})).one_or_none()
     return None if row is None else (int(row.version), row.updated_at)
 
 

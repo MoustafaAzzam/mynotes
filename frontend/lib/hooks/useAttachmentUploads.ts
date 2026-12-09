@@ -174,8 +174,9 @@ export function useAttachmentUploads({
       const item = itemsRef.current.find((i) => i.key === key);
       if (!item || item.status !== "failed" || !item.retryable) return;
       // The note may have filled up since this upload failed (US5 review).
+      // Retry stays offered: removing a file makes room again (US5 review round 2).
       if (room() <= 0) {
-        update(key, { error: UPLOAD_MESSAGES.limit, retryable: false });
+        update(key, { error: UPLOAD_MESSAGES.limit });
         return;
       }
       void send(key, item.file);

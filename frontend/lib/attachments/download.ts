@@ -9,18 +9,24 @@
  */
 import { toast } from "sonner";
 
-import { attachmentsApi } from "@/lib/api/attachments";
+import { attachmentsApi, extensionFor } from "@/lib/api/attachments";
 import { ApiError } from "@/lib/api/client";
 
-export async function downloadAttachment(id: string, filename: string): Promise<void> {
+class FileGone extends Error {}
+
+/** `filename`: the original name; when unknown, `file.<ext>` from the stored type. */
+export async function downloadAttachment(id: string, filename?: string): Promise<void> {
   try {
     const { url } = await attachmentsApi.url(id, "attachment");
     const res = await fetch(url, { credentials: "omit", cache: "no-store" });
+    // Storage answers 400 or 404 for an object that is gone: retrying won't help.
+    if (res.status === 400 || res.status === 404) throw new FileGone();
     if (!res.ok) throw new Error(`download failed: ${res.status}`);
-    const objectUrl = URL.createObjectURL(await res.blob());
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = objectUrl;
-    link.download = filename;
+    link.download = filename || `file.${extensionFor(blob.type)}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -34,7 +40,7 @@ export async function downloadAttachment(id: string, filename: string): Promise<
       return; // the app-wide dialog explains it
     }
     toast.error(
-      error instanceof ApiError && error.kind === "notFound"
+      error instanceof FileGone || (error instanceof ApiError && error.kind === "notFound")
         ? "This file is no longer available."
         : "Couldn't download the file. Try again.",
     );

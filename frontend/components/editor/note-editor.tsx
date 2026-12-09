@@ -111,13 +111,26 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
       if (tiptap.current && !tiptap.current.isDestroyed) removeAttachmentNodes(tiptap.current, id);
       removeAttachment(id);
       // Not while saving: that Save still sends this id, and a discard winning the race would
-      // fail it (US5 review). Left alone, the staged file expires within 24 h.
-      if (!savedAttachmentIds.includes(id) && !savingRef.current) {
-        attachmentsApi.discard(id).catch(() => undefined); // expires within 24 h anyway
-      }
+      // fail it (US5 review). It is discarded once the Save is over, if still unwanted.
+      if (savedAttachmentIds.includes(id)) return;
+      if (savingRef.current) removedWhileSaving.current.add(id);
+      else attachmentsApi.discard(id).catch(() => undefined); // else it expires within 24 h
     },
     [removeAttachment, savedAttachmentIds],
   );
+  const removedWhileSaving = useRef(new Set<string>());
+  const saveOver = editor.status !== "saving";
+  const draftIds = editor.draft.attachmentIds;
+  useEffect(() => {
+    if (!saveOver || removedWhileSaving.current.size === 0) return;
+    for (const id of removedWhileSaving.current) {
+      // The Save may have attached it (then the next Save deletes it), or it was added again.
+      if (!savedAttachmentIds.includes(id) && !draftIds.includes(id)) {
+        attachmentsApi.discard(id).catch(() => undefined);
+      }
+    }
+    removedWhileSaving.current.clear();
+  }, [saveOver, savedAttachmentIds, draftIds]);
   const draftAttachments = editor.draft.attachmentIds
     .map((id) => editor.attachments[id])
     .filter((a): a is Attachment => a !== undefined);
@@ -136,8 +149,11 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
   const isNew = note === null;
   const { noteId, isDirty } = editor;
   const { release, confirmOpen } = guard;
+  const uploading = uploads.uploading;
   useEffect(() => {
-    if (!isNew || !noteId || isDirty || confirmOpen) return;
+    // Not while a file is still uploading either: the guard (and its Back sentinel) must stay
+    // until that file is in a saved note (US5 review round 2).
+    if (!isNew || !noteId || isDirty || uploading || confirmOpen) return;
     let cancelled = false;
     void release().then(() => {
       const target = `/app/notes/${noteId}`;
@@ -150,7 +166,7 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
     return () => {
       cancelled = true;
     };
-  }, [isNew, noteId, isDirty, confirmOpen, release]);
+  }, [isNew, noteId, isDirty, uploading, confirmOpen, release]);
 
   const { save, canSave } = editor;
   const tagList = useQuery({
@@ -332,7 +348,7 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
           uploads={uploads.items}
           onRemove={onRemoveAttachment}
           onDownload={(id) =>
-            void downloadAttachment(id, editor.attachments[id]?.original_filename ?? "file")
+            void downloadAttachment(id, editor.attachments[id]?.original_filename)
           }
           onRetry={uploads.retry}
           onCancel={uploads.remove}

@@ -34,7 +34,13 @@ async def _reset(engine: AsyncEngine) -> None:
             text("delete from app.note_attachments where user_id in (:a, :b)"),
             {"a": USER_A, "b": USER_B},
         )
-        await conn.execute(text("delete from app.storage_cleanup_jobs"))
+        await conn.execute(
+            text(
+                "delete from app.storage_cleanup_jobs"
+                " where split_part(object_path, '/', 1) in (:a, :b)"
+            ),
+            {"a": str(USER_A), "b": str(USER_B)},
+        )
 
 
 @pytest.fixture
@@ -42,11 +48,18 @@ async def owner() -> AsyncIterator[AsyncEngine]:
     eng = create_service_engine(OWNER_URL)
     await _reset(eng)
     # The local database is shared with E2E accounts: purge their already-expired uploads
-    # first (the real job would), so the counts below are this test's alone.
+    # first, as the real job would, so the counts below are this test's alone. Their cleanup
+    # jobs are kept (only A's and B's are removed), so their files are still deleted.
     while (await purge_expired_staged(eng)).more_left:
         pass
     async with eng.begin() as conn:
-        await conn.execute(text("delete from app.storage_cleanup_jobs"))
+        await conn.execute(
+            text(
+                "delete from app.storage_cleanup_jobs"
+                " where split_part(object_path, '/', 1) in (:a, :b)"
+            ),
+            {"a": str(USER_A), "b": str(USER_B)},
+        )
     yield eng
     await _reset(eng)
     await eng.dispose()

@@ -38,3 +38,15 @@ export function removeAttachmentNodes(editor: Editor, attachmentId: string): voi
   tr.setMeta("addToHistory", false);
   editor.view.dispatch(tr);
 }
+
+/** How many image/file nodes a ProseMirror JSON document holds. */
+export function countAttachmentNodes(node: {
+  type?: string;
+  content?: readonly unknown[];
+}): number {
+  const own = node.type === "image" || node.type === "fileAttachment" ? 1 : 0;
+  return (node.content ?? []).reduce<number>(
+    (sum, child) => sum + countAttachmentNodes(child as { type?: string; content?: unknown[] }),
+    own,
+  );
+}

@@ -164,7 +164,7 @@ async def save_note(
     values = _values(body)
     # Existence first: a caller who doesn't own the note gets the same 404 whatever else is
     # wrong with the request (no 409 or association error that would reveal it exists).
-    current = await repo.current_version(conn, user_id, note_id)
+    current = await repo.current_version(conn, user_id, note_id, lock=True)
     if current is None:
         raise NotFound()
     # Version next: a draft from an older version gets the conflict, not an error about a tag

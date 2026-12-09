@@ -370,7 +370,13 @@ describe("review fixes (US5)", () => {
     await userEvent.click(within(list()).getByRole("button", { name: "Retry" }));
     expect(await within(list()).findByText("A note can have at most 20 files")).toBeInTheDocument();
     expect(files.upload).toHaveBeenCalledTimes(2);
-    expect(within(list()).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+    // Round 2: Retry stays offered, and works once a file is removed.
+    files.upload.mockResolvedValueOnce(attachment({ id: PDF_ID, original_filename: "late.png" }));
+    await userEvent.click(within(list()).getByRole("button", { name: "Remove f0.png" }));
+    await userEvent.click(within(list()).getByRole("button", { name: "Retry" }));
+    expect(await within(list()).findByText("late.png")).toBeInTheDocument();
+    expect(files.upload).toHaveBeenCalledTimes(3);
   });
 
   it("an upload cancelled as it finishes is discarded, not added", async () => {
@@ -442,5 +448,78 @@ describe("review fixes (US5)", () => {
     expect(within(gone).getByText("تقرير.pdf")).toBeInTheDocument();
     const fine = within(list()).getByText("photo.png").closest("li")!;
     expect(within(fine).queryByText("No longer available")).not.toBeInTheDocument();
+  });
+});
+
+describe("review fixes, round 2 (US5)", () => {
+  it("a new note keeps its Back guard while a file is still uploading after Save", async () => {
+    window.history.replaceState(null, "", "/app/notes/new");
+    const upload = deferred<Attachment>();
+    files.upload.mockReturnValue(upload.promise);
+    notes.create.mockResolvedValue(makeNote());
+    await renderEditor(null);
+    await userEvent.type(screen.getByPlaceholderText("Title"), "Trip");
+    await userEvent.click(screen.getByRole("textbox", { name: "Note content" }));
+    await userEvent.keyboard("plan");
+    await pick(file("photo.png"));
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(notes.create).toHaveBeenCalled());
+    // Saved, but the upload is still running: the page keeps its guarded "new" address.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.location.pathname).toBe("/app/notes/new");
+    await act(async () => upload.resolve(attachment()));
+  });
+
+  it("a file removed during a Save that fails is discarded afterwards", async () => {
+    files.upload.mockResolvedValue(attachment());
+    const saving = deferred<Note>();
+    notes.save.mockReturnValue(saving.promise);
+    await renderEditor();
+    await pick(file("photo.png"));
+    await within(list()).findByText("Pending save");
+    await userEvent.click(saveButton());
+    await userEvent.click(within(list()).getByRole("button", { name: "Remove photo.png" }));
+    expect(files.discard).not.toHaveBeenCalled();
+    await act(async () => saving.reject(new ApiError({ kind: "network", status: 0 })));
+    await waitFor(() => expect(files.discard).toHaveBeenCalledWith(PNG_ID));
+  });
+
+  it("a file gone from Storage is reported as no longer available", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 400 }));
+    await renderEditor(makeNote({ attachments: [{ ...PDF, status: "attached" }] }));
+    await userEvent.click(within(list()).getByRole("button", { name: "Download تقرير.pdf" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("This file is no longer available."),
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("without its details, a file still downloads with an extension", async () => {
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Blob(["%PDF"]), {
+        status: 200,
+        headers: { "content-type": "application/pdf" }, // as Storage sends it
+      }),
+    );
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() });
+    const note = makeNote({
+      content: {
+        type: "doc",
+        content: [paragraph("plan"), { type: "fileAttachment", attrs: { attachmentId: PDF_ID } }],
+      },
+    });
+    const { box } = await renderEditor(note);
+    await userEvent.click(within(box).getByRole("button", { name: "Download File" }));
+    await waitFor(() => expect(saved).toEqual(["file.pdf"]));
+    click.mockRestore();
+    fetchMock.mockRestore();
   });
 });

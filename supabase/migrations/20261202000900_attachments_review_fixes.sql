@@ -11,6 +11,13 @@
 
 drop policy if exists note_attachments_objects_delete_own on storage.objects;
 
+-- Names stored before this rule (U+2028/9 were kept by the API, and C1 controls passed
+-- [:cntrl:] under some locales) are cleaned first, or adding the rule would fail.
+update app.note_attachments
+  set original_filename = coalesce(
+    nullif(regexp_replace(original_filename, '[/\\\x01-\x1f\x7f-\x9f\u2028\u2029]', '', 'g'), ''), 'file')
+  where original_filename ~ '[/\\\x01-\x1f\x7f-\x9f\u2028\u2029]';
+
 alter table app.note_attachments drop constraint note_attachments_filename_chk;
 alter table app.note_attachments add constraint note_attachments_filename_chk
   check (octet_length(original_filename) between 1 and 255

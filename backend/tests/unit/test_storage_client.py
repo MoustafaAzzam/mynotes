@@ -302,3 +302,12 @@ async def test_signed_url_can_name_the_download() -> None:
         url = await storage.create_signed_url("b", "u/a/x.pdf", 60, download_as="تقرير 1.pdf")
     assert url.startswith(f"{BASE}/storage/v1/object/sign/b/u/a/x.pdf?token=t&download=")
     assert " " not in url and "تقرير" not in url  # percent-encoded
+
+
+async def test_signing_reads_a_rate_limit_from_the_body() -> None:
+    """US5 review round 2: like uploads, a 4xx whose body says 429 is a rate limit."""
+    response = httpx.Response(400, json={"statusCode": "429", "error": "too many"})
+    async with _user_client(httpx.MockTransport(lambda _r: response)) as storage:
+        with pytest.raises(StorageError) as caught:
+            await storage.create_signed_url("b", "u/a/x.pdf", 60)
+    assert caught.value.code == "STORAGE_RATE_LIMITED"

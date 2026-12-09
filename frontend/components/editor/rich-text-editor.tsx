@@ -10,6 +10,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useRef } from "react";
 
 import { EditorToolbar } from "@/components/editor/toolbar";
+import { countAttachmentNodes } from "@/lib/editor/attachment-nodes";
 import { reactEditorExtensions } from "@/lib/editor/react-extensions";
 import { cn } from "@/lib/utils";
 
@@ -72,6 +73,11 @@ export function RichTextEditor({
     if (!editor || revision === lastRevision.current) return;
     lastRevision.current = revision;
     editor.commands.setContent(content, { emitUpdate: false });
+    // The attachment guard may have dropped nodes for files that are not on the note. Those
+    // edits emit no update, so report them, or the draft would keep nodes the user no longer
+    // sees (US5 review round 2).
+    const after = editor.getJSON();
+    if (countAttachmentNodes(after) < countAttachmentNodes(content)) onChangeRef.current(after);
   }, [editor, revision, content]);
 
   return (

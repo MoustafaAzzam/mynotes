@@ -210,6 +210,8 @@ class StorageClient:
         if _is_missing_object(res):
             raise StorageError("STORAGE_NOT_FOUND")
         if not res.is_success:
+            if str((_json_body(res) or {}).get("statusCode")) == "429":
+                raise StorageError("STORAGE_RATE_LIMITED")  # as upload_object (US5 review)
             raise StorageError("STORAGE_4XX")
         body = _json_body(res)
         signed = body.get("signedURL") if body else None

@@ -43,3 +43,28 @@ and B's paths.
 
 Verification: backend 494 passed, 15 skipped (the 3 expiry tests re-run after the fix);
 pgTAP 137 checks; frontend 247 unit tests; attachments E2E on all 6 projects.
+
+## Round 2: 1 important, 11 nits, all fixed
+
+Scoped the same way (`efcad1a..HEAD`). The backend and database side had no important
+findings. Every new test below was checked to fail without its fix.
+
+| # | Scope | Severity | Finding | Fix | Test |
+|---|-------|----------|---------|-----|------|
+| 16 | frontend | important | On a new note, a Save that finished while a file was still uploading released the Back guard; Back then left without asking | The new-note address step also waits while uploads run | "a new note keeps its Back guard while a file is still uploading after Save" |
+| 17 | backend | nit | The early version check did not lock the note, so a save racing a newer one could still get the 404 | The check reads the version `for update` | `test_a_stale_save_racing_a_newer_one_still_gets_the_conflict` |
+| 18 | backend | nit | Text uploads skipped the binary-format check entirely, so an all-ASCII PDF named `.txt` passed | `filetype.guess` is back for text, ignoring only the two-letter BMP/EXE signatures | `test_filetypes.py`: ASCII PDF as `report.txt` |
+| 19 | database | nit | Migration 0900 would fail on a database already holding a name the new rule refuses | The migration cleans such names first | dry run in a rolled-back transaction |
+| 20 | backend | nit | A rate limit given in the body of a sign response became 503 | Mapped to 429, as for upload | `test_signing_reads_a_rate_limit_from_the_body` |
+| 21 | tests | nit | The expiry fixture deleted other accounts' cleanup jobs, leaving their files behind | Fixtures delete only A's and B's jobs | (fixture) |
+| 22 | tests | nit | `_queued` counted every account's jobs | Scoped to A and B | (fixture) |
+| 23 | frontend | nit | Nodes the guard dropped during Load latest stayed in the draft | After replacing content, fewer file nodes than given is reported as a change | (full suite) |
+| 24 | frontend | nit | A Retry refused at the limit could never be retried | Retry stays offered | the Retry-limit test now removes a file and retries |
+| 25 | frontend | nit | Storage 400/404 on download said "Try again" | "This file is no longer available." | "a file gone from Storage is reported as no longer available" |
+| 26 | frontend | nit | A file removed during a Save that then failed stayed staged | Discarded once the Save is over, if still unwanted | "a file removed during a Save that fails is discarded afterwards" |
+| 27 | frontend | nit | Without its details, a file downloaded as "File" (no extension) | `file.<ext>` from the stored type | "without its details, a file still downloads with an extension" |
+
+Round 2 had an important finding, so round 3 reviews the round-2 fixes.
+
+Verification: backend unit 277 and attachment/expiry/delete integration 33; pgTAP 137;
+frontend 251 unit tests; attachments E2E on all 6 projects.
