@@ -98,6 +98,8 @@ def test_a_renamed_executable_is_rejected() -> None:
         (EXE, "notes.txt", "text/plain"),  # a binary format posing as text (not UTF-8)
         # An all-ASCII PDF is still a PDF, even named .txt (US5 review round 2).
         (ASCII_PDF, "report.txt", "text/plain"),
+        # Known trade-off: text starting exactly like a GIF header is refused (review round 4).
+        (b"GIF89a vs GIF87a: differences", "notes.md", "text/markdown"),
         (ooxml("word/document.xml"), "sheet.xlsx", XLSX),  # wrong kind of OOXML
         (ooxml("word/document.xml", content_types=False), "letter.docx", DOCX),
         (b"PK\x03\x04 not really a zip", "letter.docx", DOCX),

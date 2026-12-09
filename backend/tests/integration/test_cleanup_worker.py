@@ -48,13 +48,32 @@ class FakeStorage:
 
 
 async def _reset(engine: AsyncEngine) -> None:
+    """Remove the test users' jobs and audit rows. The local database is shared with E2E
+    accounts, whose rows are left alone."""
+    users = {"a": USER_A, "b": USER_B}
     async with engine.begin() as conn:
-        # Only the test users' jobs: the local database is shared with E2E accounts.
         await conn.execute(
-            text("delete from app.storage_cleanup_jobs where user_id in (:a, :b)"),
-            {"a": USER_A, "b": USER_B},
+            text("delete from app.storage_cleanup_jobs where user_id in (:a, :b)"), users
         )
-        await conn.execute(text("delete from app.audit_events where actor = 'job:cleanup'"))
+        await conn.execute(
+            text(
+                "delete from app.audit_events"
+                " where actor = 'job:cleanup' and subject_user_id in (:a, :b)"
+            ),
+            users,
+        )
+
+
+# Other accounts' pending jobs are set aside for the test (moved a century later, so the
+# worker under test doesn't take them), then moved back unchanged (US5 review round 4).
+_PARK = text(
+    "update app.storage_cleanup_jobs set next_attempt_at = next_attempt_at + interval '100 years'"
+    " where status = 'pending' and user_id not in (:a, :b) returning id"
+)
+_UNPARK = text(
+    "update app.storage_cleanup_jobs set next_attempt_at = next_attempt_at - interval '100 years'"
+    " where id = any(:ids)"
+)
 
 
 @pytest.fixture
@@ -64,9 +83,16 @@ async def service_engine() -> AsyncIterator[AsyncEngine]:
         pytest.fail("worker tests must run against the local database only")
     eng = create_service_engine(url)
     await _reset(eng)
-    yield eng
-    await _reset(eng)
-    await eng.dispose()
+    async with eng.begin() as conn:
+        parked = list((await conn.execute(_PARK, {"a": USER_A, "b": USER_B})).scalars())
+    try:
+        yield eng
+    finally:
+        await _reset(eng)
+        if parked:
+            async with eng.begin() as conn:
+                await conn.execute(_UNPARK, {"ids": parked})
+        await eng.dispose()
 
 
 async def _job(

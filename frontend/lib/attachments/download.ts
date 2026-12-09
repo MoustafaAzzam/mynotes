@@ -21,7 +21,7 @@ async function isMissingObject(res: Response): Promise<boolean> {
   if (res.status !== 400 && res.status !== 404) return false;
   const body = (await res.json().catch(() => null)) as { code?: unknown; error?: unknown } | null;
   if (!body || typeof body !== "object") return false;
-  return body.code === "NoSuchKey" || (body.code === undefined && body.error === "not_found");
+  return body.code === "NoSuchKey" || (body.code == null && body.error === "not_found");
 }
 
 /** `filename`: the original name; when unknown, `file.<ext>` from the stored type. */

@@ -72,7 +72,7 @@ frontend 251 unit tests; attachments E2E on all 6 projects.
 Full E2E after round 2: 130 passed; the 2 failures (US2 "save new note" on tablet-light and
 desktop-light, both timeouts under load) passed when re-run alone.
 
-## Round 3: 1 important, 5 nits; 5 fixed, 1 left by choice
+## Round 3: 1 important, 4 nits, 1 pre-existing; 5 fixed, 1 left by choice
 
 Reviewed `c995bef..ef1cc58` (the round-2 fixes) in one run.
 
@@ -88,3 +88,17 @@ Reviewed `c995bef..ef1cc58` (the round-2 fixes) in one run.
 Round 3 had an important finding, so round 4 reviews the round-3 fixes.
 
 Verification: backend unit 279, cleanup-worker and attachment integration 41; frontend 253.
+
+## Round 4: 1 important, 4 nits, all handled
+
+Reviewed `ef1cc58..5e9e096` (the round-3 fixes).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 34 | important | With #32, the worker tests left E2E accounts' due jobs in place, so the worker under test processed them through a fake Storage (marked done, files kept) and the exact counts broke | Other accounts' pending jobs are moved 100 years later for the test and moved back after | 15 worker tests pass; a planted job for another account came through pending with its time unchanged |
+| 35 | nit | The fixture still deleted every account's cleanup audit events | Scoped to A and B | (fixture) |
+| 36 | nit | The browser's "missing object" check differed from the API's for `code: null` | Same rule (`code == null`) | (covered by the existing download tests) |
+| 37 | nit | Text starting exactly like a GIF or PDF header is still refused | Kept on purpose (an all-ASCII PDF must stay refused); documented in code, pinned by a test | `test_filetypes.py`: `GIF89a vs GIF87a` as `notes.md` |
+| 38 | nit | The round-3 heading miscounted severities | Corrected | — |
+
+Round 4 had an important finding (in test code only), so round 5 reviews these fixes.

@@ -64,6 +64,8 @@ _NO_CLAIM = frozenset({"", "application/octet-stream"})
 # What a text upload must not really be: another type we accept (an all-ASCII PDF is still a
 # PDF), or a ZIP (OOXML). Any other `filetype` match is no evidence against text: many of its
 # signatures are a few ASCII letters ("BM", "MZ", "ID3", "%!"...; US5 review rounds 1 and 3).
+# Accepted on purpose: text that starts exactly like a GIF ("GIF89a") or PDF ("%PDF-") header
+# is refused; telling it from a real all-ASCII PDF is not worth the risk (review round 4).
 _NOT_TEXT = (ALLOWED_TYPES - TEXT_TYPES) | {"application/zip"}
 
 MAX_NAME_BYTES = 255
