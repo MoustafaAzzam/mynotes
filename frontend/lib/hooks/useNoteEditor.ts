@@ -228,6 +228,13 @@ export function isMissingAttachment(error: ApiError): boolean {
   return error.kind === "notFound" && error.details.field === "attachment_ids";
 }
 
+/** Which of the draft's files the server said are no longer available (US5 review). */
+export function missingAttachmentIds(error: ApiError | null): string[] {
+  if (!error || !isMissingAttachment(error)) return [];
+  const ids = error.details.missing_ids;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+}
+
 function asApiError(error: unknown): ApiError {
   return error instanceof ApiError
     ? error

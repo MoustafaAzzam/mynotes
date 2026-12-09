@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import zipfile
 
@@ -24,6 +25,11 @@ GIF = b"GIF89a" + b"\x00" * 64
 WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 64
 PDF = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n" + b"\x00" * 32
 EXE = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff" + b"\x00" * 64
+# A real 1x1 animated PNG (acTL chunk): filetype reports image/apng.
+APNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAABAAAAAJiAy8QAAAAaZmNUTAAAAAAAAAAB"
+    "AAAAAQAAAAAAAAAAAGQD6AAAeZxYXAAAAA1JREFUeNpj+M/A8B8ABQAB/6Zcm10AAAAASUVORK5CYII="
+)
 ARABIC = "ملاحظات الاجتماع"  # "meeting notes"
 
 
@@ -52,6 +58,10 @@ def check(data: bytes, name: str, declared: str | None = None, max_bytes: int = 
         (b"hello\n", "notes.txt", "text/plain", "text/plain"),
         ("# عنوان\n".encode(), "readme.md", "", "text/markdown"),
         (b"a,b\n1,2\n", "data.csv", "application/vnd.ms-excel", "text/csv"),  # Windows browsers
+        # US5 review: text that starts like a two-letter binary signature (BMP "BM", EXE "MZ").
+        (b"BMI,Weight,Height\n24,70,170\n", "health.csv", "text/csv", "text/csv"),
+        (b"MZ notes\n", "notes.md", "text/markdown", "text/markdown"),
+        (APNG, "reaction.png", "image/png", "image/png"),
         (ooxml("word/document.xml"), "letter.docx", DOCX, DOCX),
         (ooxml("xl/workbook.xml"), "sheet.xlsx", XLSX, XLSX),
         (ooxml("ppt/presentation.xml"), "deck.pptx", "application/octet-stream", PPTX),
@@ -81,7 +91,7 @@ def test_a_renamed_executable_is_rejected() -> None:
         (PNG, "noextension", "image/png"),
         (b"\xff\xfe\x00bad", "notes.txt", "text/plain"),  # not UTF-8
         (b"text\x00with nul", "notes.txt", "text/plain"),
-        (PDF, "notes.txt", "text/plain"),  # a binary format posing as text
+        (EXE, "notes.txt", "text/plain"),  # a binary format posing as text (not UTF-8)
         (ooxml("word/document.xml"), "sheet.xlsx", XLSX),  # wrong kind of OOXML
         (ooxml("word/document.xml", content_types=False), "letter.docx", DOCX),
         (b"PK\x03\x04 not really a zip", "letter.docx", DOCX),
@@ -108,6 +118,7 @@ def test_the_size_limit() -> None:
         ("../../etc/passwd.txt", "passwd.txt"),
         ("C:\\Users\\me\\Desktop\\plan.docx", "plan.docx"),
         ("bad\x00na\x1fme.txt", "badname.txt"),
+        (f"notes{chr(0x2028)}draft.txt", "notesdraft.txt"),  # line separator (US5 review)
         (f"invoice{chr(0x202E)}fdp.exe.txt", "invoicefdp.exe.txt"),  # bidi override removed
         (f"{ARABIC}.pdf", f"{ARABIC}.pdf"),  # Unicode kept for display
         ("  .hidden.txt  ", "hidden.txt"),

@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(33);
+select plan(34);
 
 \set user_a '\'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\''
 \set user_b '\'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\''
@@ -99,6 +99,12 @@ select throws_ok(
          ' content_type, size_bytes) values (%L, %L, %L, %L, %L, 1)',
          :att_a2, :user_a, :user_a || '/' || :att_a2 || '/x.pdf', '../x.pdf', 'application/pdf'),
   '23514', null, 'a display name with a path separator is rejected');
+select throws_ok(
+  format('insert into app.note_attachments (id, user_id, object_path, original_filename,'
+         ' content_type, size_bytes) values (%L, %L, %L, %L, %L, 1)',
+         :att_a2, :user_a, :user_a || '/' || :att_a2 || '/x.pdf', 'a' || chr(8232) || 'b.pdf',
+         'application/pdf'),
+  '23514', null, 'a display name with a line separator is rejected (same rule as the API)');
 
 -- Composite FK: attaching to a note of another owner is impossible.
 select throws_ok(

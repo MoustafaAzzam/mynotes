@@ -41,6 +41,12 @@ async def _reset(engine: AsyncEngine) -> None:
 async def owner() -> AsyncIterator[AsyncEngine]:
     eng = create_service_engine(OWNER_URL)
     await _reset(eng)
+    # The local database is shared with E2E accounts: purge their already-expired uploads
+    # first (the real job would), so the counts below are this test's alone.
+    while (await purge_expired_staged(eng)).more_left:
+        pass
+    async with eng.begin() as conn:
+        await conn.execute(text("delete from app.storage_cleanup_jobs"))
     yield eng
     await _reset(eng)
     await eng.dispose()
@@ -94,8 +100,10 @@ async def _note(engine: AsyncEngine, user_id: uuid.UUID) -> uuid.UUID:
 
 
 async def _paths(engine: AsyncEngine, sql: str) -> set[str]:
+    """Object paths from `sql`, limited to the test users A and B."""
     async with engine.connect() as conn:
-        return {r[0] for r in await conn.execute(text(sql))}
+        rows = await conn.execute(text(sql))
+        return {r[0] for r in rows if r[0].split("/")[0] in {str(USER_A), str(USER_B)}}
 
 
 async def test_purges_only_expired_staged_rows_and_queues_their_files(owner: AsyncEngine) -> None:

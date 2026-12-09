@@ -14,7 +14,7 @@ select plan(14);
 \set path_free '\'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a1000000-0000-4000-8000-0000000000ff/evil.png\''
 
 -- Storage itself refuses direct SQL deletes; allow them here, inside this test's transaction
--- only, so the delete policy can be checked.
+-- only, so the delete rules (no delete policy at all) can be checked.
 select set_config('storage.allow_delete_query', 'true', true);
 
 -- ---------- bucket ----------------------------------------------------------------------------
@@ -86,13 +86,16 @@ select is((select count(*)::int from storage.objects where name = :path_a), 1,
 update storage.objects set name = :path_free where name = :path_a;
 select is((select count(*)::int from storage.objects where name = :path_a), 1,
   'objects are never updated, not even by their owner');
+-- US5 review: no delete policy. Otherwise A could delete the checked file and, while its row
+-- is still staged, upload unchecked bytes to the same path. Files are deleted only by the
+-- cleanup job (service key).
 delete from storage.objects where name = :path_a;
-select is((select count(*)::int from storage.objects where name = :path_a), 0,
-  'A can delete its own object');
+select is((select count(*)::int from storage.objects where name = :path_a), 1,
+  'not even the owner can delete an object directly');
 
 reset role;
 select is((select count(*)::int from storage.objects where bucket_id = 'note-attachments'
-           and name like :user_a || '/%'), 0, 'nothing else was stored');
+           and name like :user_a || '/%'), 1, 'nothing else was stored');
 
 select * from finish();
 rollback;

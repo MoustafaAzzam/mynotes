@@ -101,7 +101,10 @@ def sanitize_filename(raw: str) -> str:
     name = "".join(
         ch
         for ch in name
-        if ch not in _BIDI_CONTROLS and unicodedata.category(ch) not in {"Cc", "Cs", "Co"}
+        if ch not in _BIDI_CONTROLS
+        # Controls, surrogates, private use, and line/paragraph separators (U+2028/9), which
+        # the database's control-character check also refuses (US5 review).
+        and unicodedata.category(ch) not in {"Cc", "Cs", "Co", "Zl", "Zp"}
     )
     name = name.strip().strip(".").strip()
     if not name:
@@ -152,8 +155,10 @@ def sniff(data: bytes, expected: str) -> str | None:
     """The type the bytes really are, judged against what the extension says they should be;
     None when they don't match it."""
     if expected in TEXT_TYPES:
-        # A text file must not secretly be a known binary format.
-        return expected if filetype.guess(data) is None and _is_utf8_text(data) else None
+        # Valid UTF-8 without NUL is text. `filetype.guess` is not consulted: some of its
+        # signatures are two ASCII letters (BMP "BM", EXE "MZ"), so a CSV starting "BMI,..."
+        # would look binary (US5 review). Real binaries fail the UTF-8/NUL test.
+        return expected if _is_utf8_text(data) else None
     guessed = filetype.guess(data)
     if guessed is None:
         return None
@@ -161,7 +166,9 @@ def sniff(data: bytes, expected: str) -> str | None:
         # filetype names OOXML kinds itself when it can, else reports a plain ZIP.
         zip_like = guessed.mime in {"application/zip", expected}
         return expected if zip_like and _is_ooxml(data, expected) else None
-    return expected if guessed.mime == expected else None
+    # An animated PNG is a PNG (filetype reports it as image/apng; US5 review).
+    mime = "image/png" if guessed.mime == "image/apng" else guessed.mime
+    return expected if mime == expected else None
 
 
 def declared_matches(declared: str | None, content_type: str) -> bool:

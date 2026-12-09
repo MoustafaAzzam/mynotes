@@ -18,6 +18,8 @@ export interface AttachmentListProps {
   attachments: Attachment[];
   /** Ids already saved with the note; the others show "Pending save". */
   savedIds: string[];
+  /** Ids the last Save reported as no longer available (expired or removed). */
+  unavailableIds?: string[];
   uploads: UploadItem[];
   onRemove: (id: string) => void;
   onDownload: (id: string) => void;
@@ -30,6 +32,7 @@ const chip = "flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-s
 export function AttachmentList({
   attachments,
   savedIds,
+  unavailableIds = [],
   uploads,
   onRemove,
   onDownload,
@@ -42,8 +45,12 @@ export function AttachmentList({
       {attachments.map((a) => {
         const Icon = a.is_image ? ImageIcon : FileText;
         const pending = !savedIds.includes(a.id);
+        const unavailable = unavailableIds.includes(a.id);
         return (
-          <li key={a.id} className={chip}>
+          <li
+            key={a.id}
+            className={unavailable ? `${chip} border-destructive/50 bg-destructive/5` : chip}
+          >
             <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate" dir="auto" title={a.original_filename}>
               {a.original_filename}
@@ -51,10 +58,16 @@ export function AttachmentList({
             <span className="shrink-0 text-xs text-muted-foreground">
               {formatBytes(a.size_bytes)}
             </span>
-            {pending && (
-              <Badge variant="secondary" className="shrink-0">
-                Pending save
-              </Badge>
+            {unavailable ? (
+              <span role="alert" className="shrink-0 text-xs text-destructive">
+                No longer available
+              </span>
+            ) : (
+              pending && (
+                <Badge variant="secondary" className="shrink-0">
+                  Pending save
+                </Badge>
+              )
             )}
             <Button
               type="button"

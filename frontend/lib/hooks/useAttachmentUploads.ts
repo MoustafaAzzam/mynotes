@@ -34,6 +34,7 @@ export const UPLOAD_MESSAGES = {
   network: "Upload failed. Check your connection.",
   rateLimited: "Too many uploads. Try again shortly.",
   session: "Your session expired. Sign in, then retry.",
+  accountDeleted: "This account is being deleted.",
   service: "Upload failed. Try again.",
 } as const;
 
@@ -46,6 +47,9 @@ function failure(error: unknown): { message: string; retryable: boolean } {
   if (error.kind === "rateLimited")
     return { message: UPLOAD_MESSAGES.rateLimited, retryable: true };
   if (error.kind === "sessionExpired") return { message: UPLOAD_MESSAGES.session, retryable: true };
+  if (error.kind === "accountDeleted") {
+    return { message: UPLOAD_MESSAGES.accountDeleted, retryable: false };
+  }
   return { message: UPLOAD_MESSAGES.service, retryable: true };
 }
 
@@ -98,7 +102,12 @@ export function useAttachmentUploads({
           onProgress: (fraction) => update(key, { progress: Math.round(fraction * 100) }),
         });
         controllers.current.delete(key);
-        if (!mounted.current) return;
+        // Cancelled (or the editor closed) just as the upload finished: the file is not
+        // wanted, so it is discarded instead of joining the note (US5 review).
+        if (controller.signal.aborted || !mounted.current) {
+          attachmentsApi.discard(attachment.id).catch(() => undefined); // else it expires
+          return;
+        }
         setItems((list) => list.filter((item) => item.key !== key));
         onUploadedRef.current(attachment);
       } catch (error) {
@@ -114,15 +123,22 @@ export function useAttachmentUploads({
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
+  const attachedRef = useRef(attachedCount);
+  attachedRef.current = attachedCount;
+  /** Free places for new files: the limit minus files in the draft and uploads under way. */
+  const room = () =>
+    ATTACHMENTS_MAX -
+    attachedRef.current -
+    itemsRef.current.filter((i) => i.status === "uploading").length;
+
   const add = useCallback(
     (files: File[]) => {
-      const uploading = itemsRef.current.filter((i) => i.status === "uploading").length;
-      let room = ATTACHMENTS_MAX - attachedCount - uploading;
+      let free = room();
       const added: UploadItem[] = [];
       const toSend: UploadItem[] = [];
       for (const file of files) {
         const key = `upload-${++nextKey}`;
-        const refused = precheck(file) ?? (room <= 0 ? UPLOAD_MESSAGES.limit : null);
+        const refused = precheck(file) ?? (free <= 0 ? UPLOAD_MESSAGES.limit : null);
         if (refused) {
           added.push({
             key,
@@ -134,7 +150,7 @@ export function useAttachmentUploads({
           });
           continue;
         }
-        room -= 1;
+        free -= 1;
         const item: UploadItem = {
           key,
           file,
@@ -149,15 +165,23 @@ export function useAttachmentUploads({
       setItems((list) => [...list, ...added]);
       for (const item of toSend) void send(item.key, item.file);
     },
-    [attachedCount, send],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- room() reads refs only
+    [send],
   );
 
   const retry = useCallback(
     (key: string) => {
       const item = itemsRef.current.find((i) => i.key === key);
-      if (item && item.status === "failed" && item.retryable) void send(key, item.file);
+      if (!item || item.status !== "failed" || !item.retryable) return;
+      // The note may have filled up since this upload failed (US5 review).
+      if (room() <= 0) {
+        update(key, { error: UPLOAD_MESSAGES.limit, retryable: false });
+        return;
+      }
+      void send(key, item.file);
     },
-    [send],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- room() reads refs only
+    [send, update],
   );
 
   return {

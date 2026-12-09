@@ -45,7 +45,9 @@ class Settings(BaseSettings):
 
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    attach_max_bytes: int = Field(default=10 * MIB, gt=0, le=50 * MIB)
+    # At most the bucket's own limit (migration 20261202000800, 10 MiB): a larger value would
+    # pass the API's checks and then fail at Storage (US5 review).
+    attach_max_bytes: int = Field(default=10 * MIB, gt=0, le=10 * MIB)
     avatar_max_bytes: int = Field(default=2 * MIB, gt=0, le=10 * MIB)
     json_body_max_bytes: int = Field(default=2 * MIB, gt=0, le=10 * MIB)
 

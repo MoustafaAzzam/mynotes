@@ -7,6 +7,7 @@
  */
 import { ReactNodeViewRenderer } from "@tiptap/react";
 
+import { AttachmentGuard } from "@/lib/editor/attachment-guard";
 import { editorExtensions, FileAttachmentNode, ImageNode } from "@/lib/editor/extensions";
 import { FileAttachmentNodeView } from "@/lib/editor/nodes/file-attachment-node";
 import { ImageNodeView } from "@/lib/editor/nodes/image-node";
@@ -23,10 +24,15 @@ const FileAttachmentWithView = FileAttachmentNode.extend({
   },
 });
 
-export function reactEditorExtensions() {
-  return editorExtensions().map((extension) => {
+export function reactEditorExtensions(
+  options: { isKnownAttachment?: (id: string) => boolean } = {},
+) {
+  const extensions = editorExtensions().map((extension) => {
     if (extension === ImageNode) return ImageWithView;
     if (extension === FileAttachmentNode) return FileAttachmentWithView;
     return extension;
   });
+  return options.isKnownAttachment
+    ? [...extensions, AttachmentGuard.configure({ isKnown: options.isKnownAttachment })]
+    : extensions;
 }

@@ -34,7 +34,12 @@ import { type Attachment, ATTACHMENTS_MAX, attachmentsApi } from "@/lib/api/atta
 import type { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
 import { tagKeys, tagsApi } from "@/lib/api/tags";
-import { isMissingAttachment, isMissingTag, useNoteEditor } from "@/lib/hooks/useNoteEditor";
+import {
+  isMissingAttachment,
+  isMissingTag,
+  missingAttachmentIds,
+  useNoteEditor,
+} from "@/lib/hooks/useNoteEditor";
 import { downloadAttachment } from "@/lib/attachments/download";
 import { insertAttachmentNode, removeAttachmentNodes } from "@/lib/editor/attachment-nodes";
 import { AttachmentDetailsContext } from "@/lib/editor/nodes/attachment-context";
@@ -72,7 +77,53 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
   const contentError = `${ids}-content-error`;
 
   const editor = useNoteEditor({ note });
-  const guard = useUnsavedChangesGuard(editor.isDirty);
+  // Attachments (US5). A finished upload joins the draft and appears in the body; Remove takes
+  // it out of both. A file that was never saved is discarded on the server at once (else the
+  // expiry job removes it); a saved one is deleted by the next Save.
+  const tiptap = useRef<TiptapEditor | null>(null);
+  const savingRef = useRef(false);
+  savingRef.current = editor.status === "saving";
+  const onEditor = useCallback((instance: TiptapEditor | null) => {
+    tiptap.current = instance;
+  }, []);
+  const { addAttachment, removeAttachment, savedAttachmentIds } = editor;
+  // Ids the body may show: the draft's files. Image/file nodes for any other id (pasted from
+  // another note, or undone back after Remove) are dropped by the editor (US5 review).
+  const knownIds = useRef(new Set<string>());
+  knownIds.current = new Set(editor.draft.attachmentIds);
+  const isKnownAttachment = useCallback((id: string) => knownIds.current.has(id), []);
+  const onUploaded = useCallback(
+    (attachment: Attachment) => {
+      addAttachment(attachment);
+      knownIds.current.add(attachment.id); // before the node goes in (the render comes later)
+      if (tiptap.current && !tiptap.current.isDestroyed) {
+        insertAttachmentNode(tiptap.current, attachment);
+      }
+    },
+    [addAttachment],
+  );
+  const uploads = useAttachmentUploads({
+    attachedCount: editor.draft.attachmentIds.length,
+    onUploaded,
+  });
+  const onRemoveAttachment = useCallback(
+    (id: string) => {
+      if (tiptap.current && !tiptap.current.isDestroyed) removeAttachmentNodes(tiptap.current, id);
+      removeAttachment(id);
+      // Not while saving: that Save still sends this id, and a discard winning the race would
+      // fail it (US5 review). Left alone, the staged file expires within 24 h.
+      if (!savedAttachmentIds.includes(id) && !savingRef.current) {
+        attachmentsApi.discard(id).catch(() => undefined); // expires within 24 h anyway
+      }
+    },
+    [removeAttachment, savedAttachmentIds],
+  );
+  const draftAttachments = editor.draft.attachmentIds
+    .map((id) => editor.attachments[id])
+    .filter((a): a is Attachment => a !== undefined);
+
+  // Uploads under way count as unsaved work: leaving would cancel them (US5 review).
+  const guard = useUnsavedChangesGuard(editor.isDirty || uploads.uploading);
 
   // A new note takes its own address after the first save (US2 review, two rounds):
   // - only once nothing is unsaved: typing may continue during the save, and until it is saved
@@ -134,41 +185,6 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
       toast.error("Couldn't copy. Select the text and copy it yourself.");
     }
   }, [editor.draft]);
-
-  // Attachments (US5). A finished upload joins the draft and appears in the body; Remove takes
-  // it out of both. A file that was never saved is discarded on the server at once (else the
-  // expiry job removes it); a saved one is deleted by the next Save.
-  const tiptap = useRef<TiptapEditor | null>(null);
-  const onEditor = useCallback((instance: TiptapEditor | null) => {
-    tiptap.current = instance;
-  }, []);
-  const { addAttachment, removeAttachment, savedAttachmentIds } = editor;
-  const onUploaded = useCallback(
-    (attachment: Attachment) => {
-      addAttachment(attachment);
-      if (tiptap.current && !tiptap.current.isDestroyed) {
-        insertAttachmentNode(tiptap.current, attachment);
-      }
-    },
-    [addAttachment],
-  );
-  const uploads = useAttachmentUploads({
-    attachedCount: editor.draft.attachmentIds.length,
-    onUploaded,
-  });
-  const onRemoveAttachment = useCallback(
-    (id: string) => {
-      if (tiptap.current && !tiptap.current.isDestroyed) removeAttachmentNodes(tiptap.current, id);
-      removeAttachment(id);
-      if (!savedAttachmentIds.includes(id)) {
-        attachmentsApi.discard(id).catch(() => undefined); // expires within 24 h anyway
-      }
-    },
-    [removeAttachment, savedAttachmentIds],
-  );
-  const draftAttachments = editor.draft.attachmentIds
-    .map((id) => editor.attachments[id])
-    .filter((a): a is Attachment => a !== undefined);
 
   const { fieldErrors, draft, status } = editor;
   const saving = status === "saving";
@@ -284,6 +300,7 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         <div className="grid gap-1.5">
           <RichTextEditor
             onEditor={onEditor}
+            isKnownAttachment={isKnownAttachment}
             content={draft.content}
             revision={editor.contentRevision}
             onChange={editor.setContent}
@@ -311,9 +328,12 @@ export function NoteEditor({ note = null }: { note?: Note | null }) {
         <AttachmentList
           attachments={draftAttachments}
           savedIds={savedAttachmentIds}
+          unavailableIds={missingAttachmentIds(editor.error)}
           uploads={uploads.items}
           onRemove={onRemoveAttachment}
-          onDownload={(id) => void downloadAttachment(id)}
+          onDownload={(id) =>
+            void downloadAttachment(id, editor.attachments[id]?.original_filename ?? "file")
+          }
           onRetry={uploads.retry}
           onCancel={uploads.remove}
         />

@@ -102,9 +102,12 @@ async def _check_associations(
     # another note) is the same 404.
     usable = await attachments_repo.usable_ids(conn, user_id, note_id, body.attachment_ids)
     if usable != set(body.attachment_ids):
+        # The ids are the caller's own request, so naming which ones failed reveals nothing,
+        # and lets the editor mark those files (US5 review).
+        missing = [str(i) for i in body.attachment_ids if i not in usable]
         raise NotFound(
             "A file on this note is no longer available. Remove it, then save again.",
-            details={"field": "attachment_ids"},
+            details={"field": "attachment_ids", "missing_ids": missing},
         )
 
 
@@ -164,6 +167,10 @@ async def save_note(
     current = await repo.current_version(conn, user_id, note_id)
     if current is None:
         raise NotFound()
+    # Version next: a draft from an older version gets the conflict, not an error about a tag
+    # or file that a newer save removed (US5 review). Checked again atomically by `repo.save`.
+    if current[0] != expected:
+        raise NoteVersionConflict(current_version=current[0], current_updated_at=current[1])
     await _check_associations(conn, user_id, body, note_id)
     if await repo.save(conn, user_id, note_id, expected, values):
         # Same transaction as the note row: pin, color, tags, attachments and content commit

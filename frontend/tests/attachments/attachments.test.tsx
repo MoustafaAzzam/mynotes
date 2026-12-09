@@ -311,13 +311,28 @@ describe("remove and save", () => {
 });
 
 describe("download", () => {
-  it("Download asks for a named download URL", async () => {
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  it("Download saves the file under its name without leaving the page", async () => {
+    // US5 review: no same-tab navigation, so no "Leave site?" prompt with unsaved changes.
+    const saved: Array<{ href: string; download: string }> = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push({ href: this.href, download: this.download });
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(new Blob(["%PDF"]), { status: 200 }));
+    const createUrl = vi.fn(() => "blob:local-copy");
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() });
+
     await renderEditor(makeNote({ attachments: [{ ...PDF, status: "attached" }] }));
     await userEvent.click(within(list()).getByRole("button", { name: "Download تقرير.pdf" }));
-    await waitFor(() => expect(click).toHaveBeenCalled());
+    await waitFor(() => expect(saved).toHaveLength(1));
     expect(files.url).toHaveBeenCalledWith(PDF_ID, "attachment");
+    expect(fetchMock).toHaveBeenCalledWith("https://storage.test/signed", expect.anything());
+    expect(saved[0]).toEqual({ href: "blob:local-copy", download: "تقرير.pdf" });
     click.mockRestore();
+    fetchMock.mockRestore();
   });
 
   it("an unavailable image says so instead of breaking the note", async () => {
@@ -331,5 +346,101 @@ describe("download", () => {
     });
     const { box } = await renderEditor(note);
     expect(await within(box).findByText("· Image not available")).toBeInTheDocument();
+  });
+});
+
+describe("review fixes (US5)", () => {
+  it("Retry respects the 20-file limit when the note filled up meanwhile", async () => {
+    const nineteen = Array.from({ length: 19 }, (_, i) =>
+      attachment({
+        id: `c0000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`,
+        original_filename: `f${i}.png`,
+        status: "attached",
+      }),
+    );
+    files.upload
+      .mockRejectedValueOnce(new ApiError({ kind: "network", status: 0 }))
+      .mockResolvedValueOnce(attachment());
+    await renderEditor(makeNote({ attachments: nineteen, attachment_count: 19 }));
+    await pick(file("late.png"));
+    await within(list()).findByRole("button", { name: "Retry" });
+    await pick(file("photo.png")); // the 20th
+    await within(list()).findByText("Pending save");
+
+    await userEvent.click(within(list()).getByRole("button", { name: "Retry" }));
+    expect(await within(list()).findByText("A note can have at most 20 files")).toBeInTheDocument();
+    expect(files.upload).toHaveBeenCalledTimes(2);
+    expect(within(list()).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("an upload cancelled as it finishes is discarded, not added", async () => {
+    const done = deferred<Attachment>();
+    files.upload.mockReturnValue(done.promise); // finishes even though Cancel was pressed
+    const { box } = await renderEditor();
+    await pick(file("photo.png"));
+    await userEvent.click(within(list()).getByRole("button", { name: "Cancel" }));
+    await act(async () => done.resolve(attachment()));
+    await waitFor(() => expect(files.discard).toHaveBeenCalledWith(PNG_ID));
+    expect(screen.queryByRole("list", { name: "Attachments" })).not.toBeInTheDocument();
+    expect(box.querySelector("[data-attachment-id]")).toBeNull();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("a deleted account gets no Retry", async () => {
+    files.upload.mockRejectedValue(
+      new ApiError({ kind: "accountDeleted", status: 401, code: "ACCOUNT_DELETED" }),
+    );
+    await renderEditor();
+    await pick(file("photo.png"));
+    expect(await within(list()).findByRole("alert")).toHaveTextContent(
+      "This account is being deleted.",
+    );
+    expect(within(list()).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("leaving while a file uploads asks first", async () => {
+    files.upload.mockReturnValue(new Promise(() => undefined));
+    await renderEditor();
+    await pick(file("photo.png"));
+    await userEvent.click(screen.getByRole("link", { name: "All notes" }));
+    expect(
+      await screen.findByRole("alertdialog", { name: /discard unsaved changes/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("Remove during a Save does not discard the file that Save is sending", async () => {
+    files.upload.mockResolvedValue(attachment());
+    const saving = deferred<Note>();
+    notes.save.mockReturnValue(saving.promise);
+    await renderEditor();
+    await pick(file("photo.png"));
+    await within(list()).findByText("Pending save");
+    await userEvent.click(saveButton());
+    await userEvent.click(within(list()).getByRole("button", { name: "Remove photo.png" }));
+    expect(files.discard).not.toHaveBeenCalled();
+    await act(async () => saving.resolve(makeNote({ version: 4 })));
+  });
+
+  it("marks exactly the files a Save reported as unavailable", async () => {
+    files.upload
+      .mockResolvedValueOnce(attachment())
+      .mockResolvedValueOnce({ ...PDF, status: "staged" });
+    notes.save.mockRejectedValue(
+      new ApiError({
+        kind: "notFound",
+        status: 404,
+        code: "NOT_FOUND",
+        details: { field: "attachment_ids", missing_ids: [PDF_ID] },
+      }),
+    );
+    await renderEditor();
+    await pick(file("photo.png"));
+    await pick(file("تقرير.pdf"));
+    await waitFor(() => expect(within(list()).getAllByText("Pending save")).toHaveLength(2));
+    await userEvent.click(saveButton());
+    const gone = (await within(list()).findByText("No longer available")).closest("li")!;
+    expect(within(gone).getByText("تقرير.pdf")).toBeInTheDocument();
+    const fine = within(list()).getByText("photo.png").closest("li")!;
+    expect(within(fine).queryByText("No longer available")).not.toBeInTheDocument();
   });
 });

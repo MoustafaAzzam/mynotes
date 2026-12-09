@@ -27,6 +27,7 @@ from app.core.exceptions import (
     AttachmentNotPending,
     NotFound,
     PayloadTooLarge,
+    RateLimited,
     ServiceUnavailable,
     UnsupportedMediaType,
 )
@@ -39,6 +40,8 @@ from app.modules.notes.schemas import Attachment
 
 BUCKET = "note-attachments"
 SIGNED_URL_SECONDS = 60
+# Storage's 429 carries no usable wait time; a short pause is enough (US5 review).
+STORAGE_RETRY_AFTER_SECONDS = 10
 
 log = get_logger("mynotes.attachments")
 
@@ -89,6 +92,8 @@ async def upload(
             raise PayloadTooLarge() from None
         if exc.code == "STORAGE_TYPE":
             raise UnsupportedMediaType() from None
+        if exc.code == "STORAGE_RATE_LIMITED":
+            raise RateLimited(STORAGE_RETRY_AFTER_SECONDS) from None
         raise ServiceUnavailable() from None
     except BaseException:
         await _undo_staged(open_tx, user_id, attachment_id)
@@ -138,6 +143,8 @@ async def download_url(
             log.warning("attachment_object_missing", alert=True)
             raise NotFound() from None
         log.warning("attachment_sign_failed", code=exc.code)
+        if exc.code == "STORAGE_RATE_LIMITED":
+            raise RateLimited(STORAGE_RETRY_AFTER_SECONDS) from None
         raise ServiceUnavailable() from None
     return DownloadUrl(
         url=url, expires_at=datetime.now(UTC) + timedelta(seconds=SIGNED_URL_SECONDS)

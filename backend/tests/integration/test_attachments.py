@@ -8,6 +8,7 @@ no stored objects for users A and B.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import uuid
 import zipfile
@@ -57,21 +58,20 @@ async def owner() -> AsyncIterator[AsyncEngine]:
     await eng.dispose()
 
 
-async def _clean(owner: AsyncEngine, local_storage: Callable[[uuid.UUID], StorageClient]) -> None:
+async def _clean(owner: AsyncEngine) -> None:
+    """Remove A's and B's rows, jobs and object records. Users may not delete objects (US5
+    review), and the tests hold no secret key, so the owner deletes the object rows directly
+    (Storage's guard is lifted for this transaction only); local blobs left behind are
+    unreachable."""
     async with owner.begin() as conn:
-        objects = (
-            await conn.execute(
-                text(
-                    "select name, (storage.foldername(name))[1] as folder from storage.objects"
-                    " where bucket_id = :b and (storage.foldername(name))[1] in (:a, :bb)"
-                ),
-                {"b": BUCKET, "a": str(USER_A), "bb": str(USER_B)},
-            )
-        ).all()
-    for obj in objects:  # owners may delete their own objects (policy), so no secret key
-        async with local_storage(uuid.UUID(obj.folder)) as storage:
-            await storage.delete_object(BUCKET, obj.name)
-    async with owner.begin() as conn:
+        await conn.execute(text("select set_config('storage.allow_delete_query', 'true', true)"))
+        await conn.execute(
+            text(
+                "delete from storage.objects"
+                " where bucket_id = :b and (storage.foldername(name))[1] in (:a, :bb)"
+            ),
+            {"b": BUCKET, "a": str(USER_A), "bb": str(USER_B)},
+        )
         await conn.execute(
             text("delete from app.note_attachments where user_id in (:a, :b)"),
             {"a": USER_A, "b": USER_B},
@@ -89,12 +89,10 @@ def local_storage(api_app: FastAPI, mint_token: MintToken) -> Callable[[uuid.UUI
 
 
 @pytest.fixture
-async def clean_storage(
-    owner: AsyncEngine, local_storage: Callable[[uuid.UUID], StorageClient]
-) -> AsyncIterator[None]:
-    await _clean(owner, local_storage)
+async def clean_storage(owner: AsyncEngine) -> AsyncIterator[None]:
+    await _clean(owner)
     yield
-    await _clean(owner, local_storage)
+    await _clean(owner)
 
 
 # --- helpers ------------------------------------------------------------------------------------
@@ -191,7 +189,9 @@ async def test_a_renamed_executable_is_refused_and_nothing_is_stored(
     assert res.json()["error"]["code"] == "UNSUPPORTED_MEDIA_TYPE"
     assert await _object_names(owner, USER_A) == []
     async with owner.connect() as conn:
-        count = await conn.execute(text("select count(*) from app.note_attachments"))
+        count = await conn.execute(
+            text("select count(*) from app.note_attachments where user_id = :u"), {"u": USER_A}
+        )
         assert count.scalar_one() == 0
 
 
@@ -239,7 +239,9 @@ async def test_a_storage_failure_removes_the_staged_row_and_queues_its_path(
     res = await _upload(api, auth_headers(USER_A))
     assert res.status_code == 503, res.text
     async with owner.connect() as conn:
-        count = await conn.execute(text("select count(*) from app.note_attachments"))
+        count = await conn.execute(
+            text("select count(*) from app.note_attachments where user_id = :u"), {"u": USER_A}
+        )
         assert count.scalar_one() == 0
     queued = await _queued(owner)
     assert len(queued) == 1 and queued[0].startswith(f"{USER_A}/")
@@ -254,6 +256,62 @@ async def test_storage_refuses_an_upload_that_skipped_the_api(
         with pytest.raises(StorageError):
             await storage.upload_object(BUCKET, path, PNG, "image/png")
     assert await _object_names(owner, USER_A) == []
+
+
+async def test_storage_rate_limiting_is_429_not_503(
+    api: httpx.AsyncClient, api_app: FastAPI, auth_headers: AuthHeaders
+) -> None:
+    """US5 review: Storage's 429 is passed on as 429 with Retry-After (not an outage)."""
+
+    def busy(token: str) -> StorageClient:
+        transport = httpx.MockTransport(lambda _req: httpx.Response(429))
+        return StorageClient.for_user("http://storage.test", "pk", token, transport=transport)
+
+    api_app.state.storage_for_user = busy
+    res = await _upload(api, auth_headers(USER_A))
+    assert res.status_code == 429, res.text
+    assert int(res.headers["Retry-After"]) > 0
+
+
+async def test_users_cannot_delete_their_stored_files_directly(
+    api: httpx.AsyncClient,
+    auth_headers: AuthHeaders,
+    local_storage: Callable[[uuid.UUID], StorageClient],
+    owner: AsyncEngine,
+) -> None:
+    """US5 review: with a delete right, a user could swap the checked file for unchecked bytes
+    while its row is staged. Only the cleanup job (service key) deletes."""
+    body = await _staged(api, auth_headers(USER_A))
+    path = (await _row(owner, body["id"])).object_path
+    async with local_storage(USER_A) as storage:
+        # Refused outright, or answered as "missing" (the policy hides it): both are fine.
+        with contextlib.suppress(StorageError):
+            await storage.delete_object(BUCKET, path)
+        with pytest.raises(StorageError):
+            await storage.upload_object(BUCKET, path, b"unchecked", "image/png")
+    assert await _object_names(owner, USER_A) == [path]
+
+
+async def test_a_stale_save_gets_the_conflict_not_a_file_error(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders
+) -> None:
+    """US5 review: device B (old version, still listing a file device A removed) must be told
+    about the conflict first, not asked to remove a file."""
+    a = auth_headers(USER_A)
+    image = await _staged(api, a)
+    note = (await api.post(NOTES, json=save_body(attachment_ids=[image["id"]]), headers=a)).json()
+    v1 = f'"{note["version"]}"'
+    removed = await api.patch(
+        f"{NOTES}/{note['id']}", json=save_body(attachment_ids=[]), headers=a | {"If-Match": v1}
+    )
+    assert removed.status_code == 200
+    stale = await api.patch(
+        f"{NOTES}/{note['id']}",
+        json=save_body("Old copy", attachment_ids=[image["id"]]),
+        headers=a | {"If-Match": v1},
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "NOTE_VERSION_CONFLICT"
 
 
 async def test_uploads_are_rate_limited(
@@ -401,7 +459,10 @@ async def test_another_users_attachment_cannot_be_attached(
         NOTES, json=save_body(attachment_ids=[theirs["id"]]), headers=auth_headers(USER_B)
     )
     assert res.status_code == 404
-    assert res.json()["error"]["details"] == {"field": "attachment_ids"}
+    assert res.json()["error"]["details"] == {
+        "field": "attachment_ids",
+        "missing_ids": [theirs["id"]],
+    }
     assert (await _row(owner, theirs["id"])).status == "staged"
 
 

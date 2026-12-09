@@ -22,6 +22,7 @@ export function RichTextEditor({
   invalid,
   describedBy,
   onEditor,
+  isKnownAttachment,
 }: {
   content: JSONContent;
   revision: number;
@@ -30,6 +31,8 @@ export function RichTextEditor({
   describedBy?: string;
   /** The Tiptap editor once it exists (null when it goes away): for inserting attachments. */
   onEditor?: (editor: Editor | null) => void;
+  /** Image and file nodes whose id this rejects are removed (pasted, or undone back). */
+  isKnownAttachment?: (id: string) => boolean;
 }) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -37,7 +40,7 @@ export function RichTextEditor({
   // Tiptap's React hook re-applies these options on every render, so the accessibility
   // attributes stay in step with `invalid` and `describedBy`.
   const editor = useEditor({
-    extensions: reactEditorExtensions(),
+    extensions: reactEditorExtensions({ isKnownAttachment }),
     content,
     // Never render the editor on the server (the screen is also loaded with ssr: false).
     immediatelyRender: false,

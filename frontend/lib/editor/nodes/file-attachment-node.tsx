@@ -38,7 +38,7 @@ export function FileAttachmentNodeView({ node, selected }: ReactNodeViewProps) {
         size="sm"
         variant="ghost"
         aria-label={`Download ${name}`}
-        onClick={() => void downloadAttachment(id)}
+        onClick={() => void downloadAttachment(id, name)}
       >
         <Download className="size-4" aria-hidden="true" />
       </Button>
