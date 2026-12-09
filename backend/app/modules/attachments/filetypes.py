@@ -64,9 +64,11 @@ _NO_CLAIM = frozenset({"", "application/octet-stream"})
 # What a text upload must not really be: another type we accept (an all-ASCII PDF is still a
 # PDF), or a ZIP (OOXML). Any other `filetype` match is no evidence against text: many of its
 # signatures are a few ASCII letters ("BM", "MZ", "ID3", "%!"...; US5 review rounds 1 and 3).
-# Accepted on purpose: text that starts exactly like a GIF ("GIF89a") or PDF ("%PDF-") header
-# is refused; telling it from a real all-ASCII PDF is not worth the risk (review round 4).
 _NOT_TEXT = (ALLOWED_TYPES - TEXT_TYPES) | {"application/zip"}
+# `filetype` calls anything starting "GIF" a GIF and "%PDF" a PDF. For text, only the full
+# header counts, so "GIFs I like" stays text while an all-ASCII PDF is still refused (US5
+# review round 5). Text starting with a full header ("GIF89a ...", "%PDF-...") is refused.
+_FULL_HEADER = {"image/gif": (b"GIF87a", b"GIF89a"), "application/pdf": (b"%PDF-",)}
 
 MAX_NAME_BYTES = 255
 MAX_SLUG_CHARS = 100
@@ -164,7 +166,11 @@ def sniff(data: bytes, expected: str) -> str | None:
         # Valid UTF-8 without NUL, and not one of the other accepted types (`_NOT_TEXT`).
         # Real binaries of other kinds fail the UTF-8/NUL test.
         guessed = filetype.guess(data)
-        binary = guessed is not None and guessed.mime in _NOT_TEXT
+        binary = (
+            guessed is not None
+            and guessed.mime in _NOT_TEXT
+            and data.startswith(_FULL_HEADER.get(guessed.mime, (b"",)))
+        )
         return expected if not binary and _is_utf8_text(data) else None
     guessed = filetype.guess(data)
     if guessed is None:

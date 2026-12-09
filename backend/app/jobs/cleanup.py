@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol
@@ -52,6 +53,14 @@ _DUE = text(
     "select id, user_id, bucket_id, object_path, reason, attempt_count"
     " from app.storage_cleanup_jobs"
     " where status = 'pending' and next_attempt_at <= now()"
+    " order by next_attempt_at, id limit :limit"
+)
+# The same, for chosen users only: tests share the local database with other accounts, whose
+# jobs a test run must never take (US5 review round 5). Production never passes `only_users`.
+_DUE_FOR_USERS = text(
+    "select id, user_id, bucket_id, object_path, reason, attempt_count"
+    " from app.storage_cleanup_jobs"
+    " where status = 'pending' and next_attempt_at <= now() and user_id = any(:users)"
     " order by next_attempt_at, id limit :limit"
 )
 # Both updates apply only to a job still pending, so a job is never finished twice.
@@ -162,9 +171,14 @@ async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -
 
 
 async def drain_cleanup_jobs(
-    engine: AsyncEngine, storage: ObjectDeleter, *, batch_size: int = DEFAULT_BATCH
+    engine: AsyncEngine,
+    storage: ObjectDeleter,
+    *,
+    batch_size: int = DEFAULT_BATCH,
+    only_users: Collection[uuid.UUID] | None = None,
 ) -> DrainResult:
-    """Process up to `batch_size` due jobs; see the module docstring."""
+    """Process up to `batch_size` due jobs; see the module docstring. `only_users` (tests
+    only) limits the run to those users' jobs."""
     result = DrainResult()
     started = time.monotonic()
     # The lock's transaction stays open (and so the lock held) until the run ends.
@@ -174,7 +188,11 @@ async def drain_cleanup_jobs(
             return result
         result.ran = True
         async with engine.begin() as conn:
-            jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
+            if only_users is None:
+                jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
+            else:
+                due = {"limit": batch_size, "users": list(only_users)}
+                jobs = (await conn.execute(_DUE_FOR_USERS, due)).all()
         for job in jobs:
             # Touch the lock's connection before each job: it keeps an idle-in-transaction or
             # pooler idle limit from ending it unnoticed, and if it has been ended (so the lock

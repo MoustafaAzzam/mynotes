@@ -65,6 +65,10 @@ def check(data: bytes, name: str, declared: str | None = None, max_bytes: int = 
         # Other short ASCII signatures (MP3 "ID3", PostScript "%!"): still text (review round 3).
         (b"ID3,name,value\n1,2,3\n", "data.csv", "text/csv", "text/csv"),
         (b"%!important note\n", "notes.txt", "text/plain", "text/plain"),
+        # Only a full GIF or PDF header counts against text (review round 5).
+        (b"GIFs I like", "notes.md", "text/markdown", "text/markdown"),
+        (b"GIF,count", "data.csv", "text/csv", "text/csv"),
+        (b"%PDF notes", "notes.txt", "text/plain", "text/plain"),
         (APNG, "reaction.png", "image/png", "image/png"),
         (ooxml("word/document.xml"), "letter.docx", DOCX, DOCX),
         (ooxml("xl/workbook.xml"), "sheet.xlsx", XLSX, XLSX),
@@ -98,7 +102,7 @@ def test_a_renamed_executable_is_rejected() -> None:
         (EXE, "notes.txt", "text/plain"),  # a binary format posing as text (not UTF-8)
         # An all-ASCII PDF is still a PDF, even named .txt (US5 review round 2).
         (ASCII_PDF, "report.txt", "text/plain"),
-        # Known trade-off: text starting exactly like a GIF header is refused (review round 4).
+        # Known trade-off: text starting with a full GIF header is refused (review round 4).
         (b"GIF89a vs GIF87a: differences", "notes.md", "text/markdown"),
         (ooxml("word/document.xml"), "sheet.xlsx", XLSX),  # wrong kind of OOXML
         (ooxml("word/document.xml", content_types=False), "letter.docx", DOCX),

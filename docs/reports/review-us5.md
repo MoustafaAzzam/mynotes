@@ -102,3 +102,20 @@ Reviewed `ef1cc58..5e9e096` (the round-3 fixes).
 | 38 | nit | The round-3 heading miscounted severities | Corrected | — |
 
 Round 4 had an important finding (in test code only), so round 5 reviews these fixes.
+
+## Round 5: 3 important, 1 nit, 1 pre-existing; all fixed
+
+Reviewed `5e9e096..81ee5b1` (the round-4 fixes). The three important findings were in the
+cleanup-worker test fixture, not in the app.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 39 | important | The drain test read every account's cleanup audit events and expected only A and B | Query scoped to A and B | worker tests |
+| 40 | important | Round 4's "set other jobs aside" step could leave other accounts' jobs a century late if a run was killed | Removed: no longer needed (#41) | no pending job is more than 50 years ahead in the local database |
+| 41 | important | A job queued for another account during a test run could still be finished by the fake Storage | `drain_cleanup_jobs` takes an optional `only_users` filter (tests only; production passes nothing and runs the unchanged query); the worker tests always pass A and B | `test_a_run_limited_to_some_users_leaves_other_jobs_alone`; a planted job for another account came through pending, 0 attempts, time unchanged |
+| 42 | pre-existing | `filetype` calls anything starting "GIF" a GIF and "%PDF" a PDF, so "GIFs I like" in a `.md` was refused | For text, only the full header counts (`GIF87a`/`GIF89a`, `%PDF-`); an all-ASCII PDF stays refused | `test_filetypes.py`: "GIFs I like", "GIF,count", "%PDF notes" accepted |
+| 43 | nit | The trade-off test showed only the narrowest case | Now shows both sides (full header refused, "GIF..." text accepted) | same |
+
+Round 5 had important findings, so round 6 reviews these fixes.
+
+Verification: backend unit 283; worker 16, attachments and expiry integration pass.
