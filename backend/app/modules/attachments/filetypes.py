@@ -14,6 +14,7 @@ or digits becomes `file.<ext>`.
 
 from __future__ import annotations
 
+import codecs
 import io
 import re
 import unicodedata
@@ -68,7 +69,15 @@ _NOT_TEXT = (ALLOWED_TYPES - TEXT_TYPES) | {"application/zip"}
 # `filetype` calls anything starting "GIF" a GIF and "%PDF" a PDF. For text, only the full
 # header counts, so "GIFs I like" stays text while an all-ASCII PDF is still refused (US5
 # review round 5). Text starting with a full header ("GIF89a ...", "%PDF-...") is refused.
+# The same rule holds for files named .gif or .pdf (review round 6). `filetype` skips a UTF-8
+# BOM before "%PDF", so the header is looked for after one too.
 _FULL_HEADER = {"image/gif": (b"GIF87a", b"GIF89a"), "application/pdf": (b"%PDF-",)}
+
+
+def _has_full_header(data: bytes, mime: str) -> bool:
+    headers = _FULL_HEADER.get(mime)
+    return headers is None or data.removeprefix(codecs.BOM_UTF8).startswith(headers)
+
 
 MAX_NAME_BYTES = 255
 MAX_SLUG_CHARS = 100
@@ -169,7 +178,7 @@ def sniff(data: bytes, expected: str) -> str | None:
         binary = (
             guessed is not None
             and guessed.mime in _NOT_TEXT
-            and data.startswith(_FULL_HEADER.get(guessed.mime, (b"",)))
+            and _has_full_header(data, guessed.mime)
         )
         return expected if not binary and _is_utf8_text(data) else None
     guessed = filetype.guess(data)
@@ -181,7 +190,7 @@ def sniff(data: bytes, expected: str) -> str | None:
         return expected if zip_like and _is_ooxml(data, expected) else None
     # An animated PNG is a PNG (filetype reports it as image/apng; US5 review).
     mime = "image/png" if guessed.mime == "image/apng" else guessed.mime
-    return expected if mime == expected else None
+    return expected if mime == expected and _has_full_header(data, mime) else None
 
 
 def declared_matches(declared: str | None, content_type: str) -> bool:

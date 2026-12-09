@@ -119,3 +119,18 @@ cleanup-worker test fixture, not in the app.
 Round 5 had important findings, so round 6 reviews these fixes.
 
 Verification: backend unit 283; worker 16, attachments and expiry integration pass.
+
+## Round 6: 1 important, 3 nits, 2 pre-existing; all fixed
+
+Reviewed `81ee5b1..b491b41` (the round-5 fixes).
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 44 | important | `filetype` finds "%PDF" after a UTF-8 BOM, but the round-5 full-header check didn't skip the BOM, so a BOM-prefixed all-ASCII PDF named `.txt` passed as text | The header is looked for after an optional BOM | `test_filetypes.py`: BOM + ASCII PDF as `report.txt` refused |
+| 45 | pre-existing | Files named `.gif`/`.pdf` were accepted on the library's short prefix alone ("GIF<html>..." stored as image/gif) | The full-header rule applies to every upload | `test_filetypes.py`: "GIFs I like" as `a.gif`, "%PDF notes" as `a.pdf` refused |
+| 46 | nit | Tests ran only the filtered copy of the worker's query, never the production one | One query; the user filter is a nullable parameter. The unfiltered path was checked against the local database in a rolled-back transaction | worker tests run the same SQL |
+| 47 | nit | A filtered run still reported the oldest pending job of every account | Same filter | worker tests |
+| 48 | nit | No repair for jobs a killed round-4 run left a century late | The worker fixture moves back any pending job more than 50 years ahead (real backoff is at most 6 h) | (fixture) |
+| 49 | pre-existing | The expiry tests purged other accounts' expired uploads and could miscount | `purge_expired_staged` takes the same test-only `only_users` filter; the tests use it and no longer purge others | 3 expiry tests |
+
+Verification: backend unit 286; worker, expiry and attachment integration 45.

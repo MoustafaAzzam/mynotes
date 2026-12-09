@@ -10,6 +10,8 @@ succeed before the row expires).
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from sqlalchemy import text
@@ -26,6 +28,7 @@ _PURGE = text(
     "delete from app.note_attachments where id in ("
     "  select id from app.note_attachments"
     "  where status = 'staged' and expires_at < now()"
+    "  and (cast(:users as uuid[]) is null or user_id = any(cast(:users as uuid[])))"
     "  order by expires_at limit :batch for update skip locked"
     ")"
 )
@@ -38,12 +41,19 @@ class PurgeResult:
 
 
 async def purge_expired_staged(
-    engine: AsyncEngine, *, batch_size: int = DEFAULT_BATCH, max_batches: int = MAX_BATCHES
+    engine: AsyncEngine,
+    *,
+    batch_size: int = DEFAULT_BATCH,
+    max_batches: int = MAX_BATCHES,
+    only_users: Collection[uuid.UUID] | None = None,
 ) -> PurgeResult:
+    """`only_users` (tests only) limits the purge to those users' rows: tests share the local
+    database with other accounts (US5 review round 6)."""
+    users = None if only_users is None else list(only_users)
     purged = 0
     for _ in range(max_batches):
         async with engine.begin() as conn:  # one transaction per batch
-            deleted = (await conn.execute(_PURGE, {"batch": batch_size})).rowcount
+            deleted = (await conn.execute(_PURGE, {"batch": batch_size, "users": users})).rowcount
         purged += deleted
         if deleted < batch_size:
             log.info("purge_expired_staged", purged=purged, more_left=False)

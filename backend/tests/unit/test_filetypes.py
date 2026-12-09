@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import io
 import zipfile
 
@@ -102,6 +103,10 @@ def test_a_renamed_executable_is_rejected() -> None:
         (EXE, "notes.txt", "text/plain"),  # a binary format posing as text (not UTF-8)
         # An all-ASCII PDF is still a PDF, even named .txt (US5 review round 2).
         (ASCII_PDF, "report.txt", "text/plain"),
+        (codecs.BOM_UTF8 + ASCII_PDF, "report.txt", "text/plain"),  # BOM first (round 6)
+        # Only the short prefix the library checks: not a real GIF or PDF (round 6).
+        (b"GIFs I like", "a.gif", "image/gif"),
+        (b"%PDF notes", "a.pdf", "application/pdf"),
         # Known trade-off: text starting with a full GIF header is refused (review round 4).
         (b"GIF89a vs GIF87a: differences", "notes.md", "text/markdown"),
         (ooxml("word/document.xml"), "sheet.xlsx", XLSX),  # wrong kind of OOXML

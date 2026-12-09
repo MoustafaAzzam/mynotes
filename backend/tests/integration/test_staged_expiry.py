@@ -43,15 +43,15 @@ async def _reset(engine: AsyncEngine) -> None:
         )
 
 
+# Only the test users' rows: the local database is shared with E2E accounts, whose uploads a
+# test run must not purge (US5 review round 6).
+TEST_USERS = (USER_A, USER_B)
+
+
 @pytest.fixture
 async def owner() -> AsyncIterator[AsyncEngine]:
     eng = create_service_engine(OWNER_URL)
     await _reset(eng)
-    # The local database is shared with E2E accounts: purge their already-expired uploads
-    # first, as the real job would, so the counts below are this test's alone. Their cleanup
-    # jobs are kept (only A's and B's are removed), so their files are still deleted.
-    while (await purge_expired_staged(eng)).more_left:
-        pass
     async with eng.begin() as conn:
         await conn.execute(
             text(
@@ -125,7 +125,7 @@ async def test_purges_only_expired_staged_rows_and_queues_their_files(owner: Asy
     fresh = await _attachment(owner, USER_A, expired=False)
     attached = await _attachment(owner, USER_A, expired=False, note_id=await _note(owner, USER_A))
 
-    result = await purge_expired_staged(owner)
+    result = await purge_expired_staged(owner, only_users=TEST_USERS)
 
     assert result.purged == 2 and not result.more_left
     remaining = await _paths(owner, "select object_path from app.note_attachments")
@@ -137,7 +137,7 @@ async def test_purges_only_expired_staged_rows_and_queues_their_files(owner: Asy
     )
     assert queued == {expired_a, expired_b}
 
-    again = await purge_expired_staged(owner)
+    again = await purge_expired_staged(owner, only_users=TEST_USERS)
     assert again.purged == 0
 
 
@@ -145,10 +145,10 @@ async def test_works_in_batches_and_stops_at_the_cap(owner: AsyncEngine) -> None
     for _ in range(5):
         await _attachment(owner, USER_A, expired=True)
 
-    capped = await purge_expired_staged(owner, batch_size=2, max_batches=2)
+    capped = await purge_expired_staged(owner, batch_size=2, max_batches=2, only_users=TEST_USERS)
     assert capped.purged == 4 and capped.more_left
 
-    rest = await purge_expired_staged(owner, batch_size=2, max_batches=2)
+    rest = await purge_expired_staged(owner, batch_size=2, max_batches=2, only_users=TEST_USERS)
     assert rest.purged == 1 and not rest.more_left
 
 
@@ -161,7 +161,9 @@ async def test_a_row_being_attached_is_skipped_not_waited_for(owner: AsyncEngine
             text("select 1 from app.note_attachments where object_path = :p for update"),
             {"p": locked},
         )
-        result = await asyncio.wait_for(purge_expired_staged(owner), timeout=10)
+        result = await asyncio.wait_for(
+            purge_expired_staged(owner, only_users=TEST_USERS), timeout=10
+        )
         await holder.rollback()
     assert result.purged == 1
     assert await _paths(owner, "select object_path from app.note_attachments") == {locked}

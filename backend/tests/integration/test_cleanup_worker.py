@@ -78,6 +78,16 @@ async def service_engine() -> AsyncIterator[AsyncEngine]:
         pytest.fail("worker tests must run against the local database only")
     eng = create_service_engine(url)
     await _reset(eng)
+    async with eng.begin() as conn:
+        # One-time repair: a killed run of an earlier version of this fixture could leave other
+        # accounts' jobs 100 years late (US5 review round 6). Real backoff is at most 6 h.
+        await conn.execute(
+            text(
+                "update app.storage_cleanup_jobs"
+                " set next_attempt_at = next_attempt_at - interval '100 years'"
+                " where status = 'pending' and next_attempt_at > now() + interval '50 years'"
+            )
+        )
     try:
         yield eng
     finally:

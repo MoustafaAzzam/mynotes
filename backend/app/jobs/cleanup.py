@@ -49,18 +49,13 @@ MAX_BACKOFF = timedelta(hours=6)
 DEFAULT_BATCH = 100
 
 _LOCK = text("select pg_try_advisory_xact_lock(hashtextextended('app.jobs:drain_cleanup', 0))")
+# `:users` is null in production; tests pass their own users, because they share the local
+# database with other accounts whose jobs a test run must never take (US5 review rounds 5-6).
 _DUE = text(
     "select id, user_id, bucket_id, object_path, reason, attempt_count"
     " from app.storage_cleanup_jobs"
     " where status = 'pending' and next_attempt_at <= now()"
-    " order by next_attempt_at, id limit :limit"
-)
-# The same, for chosen users only: tests share the local database with other accounts, whose
-# jobs a test run must never take (US5 review round 5). Production never passes `only_users`.
-_DUE_FOR_USERS = text(
-    "select id, user_id, bucket_id, object_path, reason, attempt_count"
-    " from app.storage_cleanup_jobs"
-    " where status = 'pending' and next_attempt_at <= now() and user_id = any(:users)"
+    " and (cast(:users as uuid[]) is null or user_id = any(cast(:users as uuid[])))"
     " order by next_attempt_at, id limit :limit"
 )
 # Both updates apply only to a job still pending, so a job is never finished twice.
@@ -82,6 +77,7 @@ _KEEPALIVE = text("select 1")
 _OLDEST = text(
     "select extract(epoch from now() - min(created_at))"
     " from app.storage_cleanup_jobs where status = 'pending'"
+    " and (cast(:users as uuid[]) is null or user_id = any(cast(:users as uuid[])))"
 )
 
 
@@ -180,6 +176,7 @@ async def drain_cleanup_jobs(
     """Process up to `batch_size` due jobs; see the module docstring. `only_users` (tests
     only) limits the run to those users' jobs."""
     result = DrainResult()
+    users = None if only_users is None else list(only_users)
     started = time.monotonic()
     # The lock's transaction stays open (and so the lock held) until the run ends.
     async with engine.connect() as lock_conn, lock_conn.begin():
@@ -188,11 +185,8 @@ async def drain_cleanup_jobs(
             return result
         result.ran = True
         async with engine.begin() as conn:
-            if only_users is None:
-                jobs = (await conn.execute(_DUE, {"limit": batch_size})).all()
-            else:
-                due = {"limit": batch_size, "users": list(only_users)}
-                jobs = (await conn.execute(_DUE_FOR_USERS, due)).all()
+            due = {"limit": batch_size, "users": users}
+            jobs = (await conn.execute(_DUE, due)).all()
         for job in jobs:
             # Touch the lock's connection before each job: it keeps an idle-in-transaction or
             # pooler idle limit from ending it unnoticed, and if it has been ended (so the lock
@@ -211,7 +205,7 @@ async def drain_cleanup_jobs(
                 log.warning("cleanup_run_stopped", code=code)
                 break
         async with engine.connect() as conn:
-            oldest = (await conn.execute(_OLDEST)).scalar_one()
+            oldest = (await conn.execute(_OLDEST, {"users": users})).scalar_one()
         result.oldest_pending_age_s = None if oldest is None else float(oldest)
     log.info(
         "cleanup_run",
