@@ -281,7 +281,7 @@ owner can access; abandoned uploads expire.
 - [x] T119 [US5] Add `purge_expired_staged` to `backend/app/jobs/cleanup.py` (advisory lock; deletes expired staged rows → trigger enqueues jobs) and call it from `backend/app/jobs/run.py`
 - [x] T120 [P] [US5] Implement attachment UI `frontend/components/attachments/attachment-picker.tsx` and `frontend/components/attachments/attachment-list.tsx` (pre-checks 10 MB/allow-list, progress via XHR upload events, chips, Remove, staged ids kept in the draft)
 - [x] T121 [US5] Implement Tiptap node views `frontend/lib/editor/nodes/image-node.tsx` and `frontend/lib/editor/nodes/file-attachment-node.tsx` (resolve signed URL on demand via `/download`, lazy-load images, refresh on expiry; never store URLs in the document)
-- [ ] T122 [US5] US5 review: fresh-context `/code-review` (Art. IV.7–IV.8, V.8; FR-ATTACH-01..06; ADR-0003; database-spec §6–§7); report `docs/reports/review-us5.md`; resolve blocking/major
+- [X] T122 [US5] US5 review: fresh-context `/code-review` (Art. IV.7–IV.8, V.8; FR-ATTACH-01..06; ADR-0003; database-spec §6–§7); report `docs/reports/review-us5.md`; resolve blocking/major
 
 **Checkpoint**: attachments end-to-end; US4 deletion now also cleans attachment objects.
 

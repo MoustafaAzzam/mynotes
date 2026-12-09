@@ -134,3 +134,21 @@ Reviewed `81ee5b1..b491b41` (the round-5 fixes).
 | 49 | pre-existing | The expiry tests purged other accounts' expired uploads and could miscount | `purge_expired_staged` takes the same test-only `only_users` filter; the tests use it and no longer purge others | 3 expiry tests |
 
 Verification: backend unit 286; worker, expiry and attachment integration 45.
+
+## Round 7: 0 important, 4 nits, 1 pre-existing; all fixed. Gate closed
+
+Reviewed `b491b41..8b4ab73` (the round-6 fixes). No important findings, so the gate closes.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 50 | nit | No test ran the production (unfiltered) job queries | Tests run them in transactions that are rolled back | `test_the_production_queries_run_unfiltered`, `test_the_production_purge_query_runs_unfiltered` |
+| 51 | nit | The test-only filter was part of the production SQL | Production queries are back to their plain form; tests add `and user_id = any(:users)` to the same base text | worker and expiry tests |
+| 52 | nit | The "one-time repair" ran before every worker test | Removed: no job is parked in the local database, and the parking code never left this branch | — |
+| 53 | pre-existing | The expiry fixture deleted the test users' jobs twice, by path | Once, by `user_id` | (fixture) |
+| 54 | nit | A BOM-prefixed PDF named `.pdf` was accepted with 3 junk bytes first | The BOM is skipped only for text; a PDF must start with `%PDF-` | `test_filetypes.py`: BOM + PDF as `report.pdf` refused |
+
+Final verification: backend 510 passed, 15 skipped (the search p95 test failed once under
+memory pressure and passed re-run alone); pgTAP 137; frontend 253 unit tests, lint, types,
+format; full E2E after round 2 (130 + 2 re-run), attachments E2E after round 2.
+
+**T122 closed.**

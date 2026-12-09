@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.jobs import staged
 from app.jobs.service_db import create_service_engine
 from app.jobs.staged import purge_expired_staged
 from tests.integration.conftest import USER_A, USER_B
@@ -35,11 +36,8 @@ async def _reset(engine: AsyncEngine) -> None:
             {"a": USER_A, "b": USER_B},
         )
         await conn.execute(
-            text(
-                "delete from app.storage_cleanup_jobs"
-                " where split_part(object_path, '/', 1) in (:a, :b)"
-            ),
-            {"a": str(USER_A), "b": str(USER_B)},
+            text("delete from app.storage_cleanup_jobs where user_id in (:a, :b)"),
+            {"a": USER_A, "b": USER_B},
         )
 
 
@@ -52,14 +50,6 @@ TEST_USERS = (USER_A, USER_B)
 async def owner() -> AsyncIterator[AsyncEngine]:
     eng = create_service_engine(OWNER_URL)
     await _reset(eng)
-    async with eng.begin() as conn:
-        await conn.execute(
-            text(
-                "delete from app.storage_cleanup_jobs"
-                " where split_part(object_path, '/', 1) in (:a, :b)"
-            ),
-            {"a": str(USER_A), "b": str(USER_B)},
-        )
     yield eng
     await _reset(eng)
     await eng.dispose()
@@ -168,3 +158,15 @@ async def test_a_row_being_attached_is_skipped_not_waited_for(owner: AsyncEngine
     assert result.purged == 1
     assert await _paths(owner, "select object_path from app.note_attachments") == {locked}
     assert other not in await _paths(owner, "select object_path from app.note_attachments")
+
+
+async def test_the_production_purge_query_runs_unfiltered(owner: AsyncEngine) -> None:
+    """Production calls the purge without `only_users` (review round 7). Run that exact
+    query in a transaction that is rolled back, so other accounts' rows are never touched."""
+    expired = await _attachment(owner, USER_A, expired=True)
+    async with owner.connect() as conn:
+        tx = await conn.begin()
+        deleted = (await conn.execute(staged._PURGE, {"batch": 10_000})).rowcount
+        await tx.rollback()
+    assert deleted >= 1
+    assert expired in await _paths(owner, "select object_path from app.note_attachments")

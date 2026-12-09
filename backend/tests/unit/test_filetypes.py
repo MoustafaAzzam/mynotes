@@ -104,6 +104,7 @@ def test_a_renamed_executable_is_rejected() -> None:
         # An all-ASCII PDF is still a PDF, even named .txt (US5 review round 2).
         (ASCII_PDF, "report.txt", "text/plain"),
         (codecs.BOM_UTF8 + ASCII_PDF, "report.txt", "text/plain"),  # BOM first (round 6)
+        (codecs.BOM_UTF8 + ASCII_PDF, "report.pdf", "application/pdf"),  # a PDF starts %PDF-
         # Only the short prefix the library checks: not a real GIF or PDF (round 6).
         (b"GIFs I like", "a.gif", "image/gif"),
         (b"%PDF notes", "a.pdf", "application/pdf"),

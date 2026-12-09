@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
 
 from app.integrations.supabase.storage import StorageError
+from app.jobs import cleanup
 from app.jobs.cleanup import DrainResult, backoff_delay, drain_cleanup_jobs, is_safe_path
 from app.jobs.service_db import create_service_engine
 from tests.integration.conftest import USER_A, USER_B
@@ -78,16 +79,6 @@ async def service_engine() -> AsyncIterator[AsyncEngine]:
         pytest.fail("worker tests must run against the local database only")
     eng = create_service_engine(url)
     await _reset(eng)
-    async with eng.begin() as conn:
-        # One-time repair: a killed run of an earlier version of this fixture could leave other
-        # accounts' jobs 100 years late (US5 review round 6). Real backoff is at most 6 h.
-        await conn.execute(
-            text(
-                "update app.storage_cleanup_jobs"
-                " set next_attempt_at = next_attempt_at - interval '100 years'"
-                " where status = 'pending' and next_attempt_at > now() + interval '50 years'"
-            )
-        )
     try:
         yield eng
     finally:
@@ -374,3 +365,16 @@ async def test_a_run_limited_to_some_users_leaves_other_jobs_alone(
     assert (await _row(service_engine, mine))["status"] == "completed"
     assert (await _row(service_engine, theirs))["status"] == "pending"
     assert (await _row(service_engine, theirs))["attempt_count"] == 0
+
+
+async def test_the_production_queries_run_unfiltered(service_engine: AsyncEngine) -> None:
+    """Production drains without `only_users` (review round 7). Run its two queries in a
+    transaction that is rolled back, so other accounts' jobs are never touched."""
+    job_id = await _job(service_engine, USER_A, f"{USER_A}/f1/unfiltered.pdf")
+    async with service_engine.connect() as conn:
+        tx = await conn.begin()
+        due = (await conn.execute(cleanup._DUE, {"limit": 10_000})).all()
+        oldest = (await conn.execute(cleanup._OLDEST)).scalar_one()
+        await tx.rollback()
+    assert job_id in {row.id for row in due}
+    assert oldest is not None

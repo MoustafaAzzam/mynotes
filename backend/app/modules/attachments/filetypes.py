@@ -74,9 +74,13 @@ _NOT_TEXT = (ALLOWED_TYPES - TEXT_TYPES) | {"application/zip"}
 _FULL_HEADER = {"image/gif": (b"GIF87a", b"GIF89a"), "application/pdf": (b"%PDF-",)}
 
 
-def _has_full_header(data: bytes, mime: str) -> bool:
+def _has_full_header(data: bytes, mime: str, *, after_bom: bool = False) -> bool:
+    """`after_bom`: for text, where a UTF-8 BOM may come first. A real GIF or PDF file must
+    start with its header (review round 7)."""
     headers = _FULL_HEADER.get(mime)
-    return headers is None or data.removeprefix(codecs.BOM_UTF8).startswith(headers)
+    if after_bom:
+        data = data.removeprefix(codecs.BOM_UTF8)
+    return headers is None or data.startswith(headers)
 
 
 MAX_NAME_BYTES = 255
@@ -178,7 +182,7 @@ def sniff(data: bytes, expected: str) -> str | None:
         binary = (
             guessed is not None
             and guessed.mime in _NOT_TEXT
-            and _has_full_header(data, guessed.mime)
+            and _has_full_header(data, guessed.mime, after_bom=True)
         )
         return expected if not binary and _is_utf8_text(data) else None
     guessed = filetype.guess(data)
