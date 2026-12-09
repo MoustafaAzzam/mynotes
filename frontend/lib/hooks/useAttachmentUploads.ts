@@ -138,7 +138,8 @@ export function useAttachmentUploads({
       const toSend: UploadItem[] = [];
       for (const file of files) {
         const key = `upload-${++nextKey}`;
-        const refused = precheck(file) ?? (free <= 0 ? UPLOAD_MESSAGES.limit : null);
+        const badFile = precheck(file);
+        const refused = badFile ?? (free <= 0 ? UPLOAD_MESSAGES.limit : null);
         if (refused) {
           added.push({
             key,
@@ -146,7 +147,8 @@ export function useAttachmentUploads({
             status: "failed",
             progress: 0,
             error: refused,
-            retryable: false,
+            // Refused only for the limit: removing a file makes room (US5 review round 3).
+            retryable: badFile === null,
           });
           continue;
         }

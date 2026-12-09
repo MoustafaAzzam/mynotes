@@ -14,13 +14,22 @@ import { ApiError } from "@/lib/api/client";
 
 class FileGone extends Error {}
 
+/** Storage's own "no such object" answer (code `NoSuchKey`, or older versions'
+ * `error: not_found`), as the API's cleanup job judges it. A bare 400/404 is not trusted: an
+ * expired token or a proxy gives those too, and "Try again" is then the right advice. */
+async function isMissingObject(res: Response): Promise<boolean> {
+  if (res.status !== 400 && res.status !== 404) return false;
+  const body = (await res.json().catch(() => null)) as { code?: unknown; error?: unknown } | null;
+  if (!body || typeof body !== "object") return false;
+  return body.code === "NoSuchKey" || (body.code === undefined && body.error === "not_found");
+}
+
 /** `filename`: the original name; when unknown, `file.<ext>` from the stored type. */
 export async function downloadAttachment(id: string, filename?: string): Promise<void> {
   try {
     const { url } = await attachmentsApi.url(id, "attachment");
     const res = await fetch(url, { credentials: "omit", cache: "no-store" });
-    // Storage answers 400 or 404 for an object that is gone: retrying won't help.
-    if (res.status === 400 || res.status === 404) throw new FileGone();
+    if (await isMissingObject(res)) throw new FileGone(); // retrying won't help
     if (!res.ok) throw new Error(`download failed: ${res.status}`);
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);

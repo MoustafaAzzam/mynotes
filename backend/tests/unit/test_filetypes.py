@@ -62,6 +62,9 @@ def check(data: bytes, name: str, declared: str | None = None, max_bytes: int = 
         # US5 review: text that starts like a two-letter binary signature (BMP "BM", EXE "MZ").
         (b"BMI,Weight,Height\n24,70,170\n", "health.csv", "text/csv", "text/csv"),
         (b"MZ notes\n", "notes.md", "text/markdown", "text/markdown"),
+        # Other short ASCII signatures (MP3 "ID3", PostScript "%!"): still text (review round 3).
+        (b"ID3,name,value\n1,2,3\n", "data.csv", "text/csv", "text/csv"),
+        (b"%!important note\n", "notes.txt", "text/plain", "text/plain"),
         (APNG, "reaction.png", "image/png", "image/png"),
         (ooxml("word/document.xml"), "letter.docx", DOCX, DOCX),
         (ooxml("xl/workbook.xml"), "sheet.xlsx", XLSX, XLSX),

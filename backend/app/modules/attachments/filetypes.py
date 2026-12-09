@@ -61,8 +61,10 @@ _DECLARED_ALIASES: dict[str, frozenset[str]] = {
     "image/jpeg": frozenset({"image/jpeg", "image/pjpeg"}),
 }
 _NO_CLAIM = frozenset({"", "application/octet-stream"})
-# Formats `filetype` recognises from two ASCII letters only: no evidence against text.
-_WEAK_SIGNATURES = frozenset({"image/bmp", "application/x-msdownload"})
+# What a text upload must not really be: another type we accept (an all-ASCII PDF is still a
+# PDF), or a ZIP (OOXML). Any other `filetype` match is no evidence against text: many of its
+# signatures are a few ASCII letters ("BM", "MZ", "ID3", "%!"...; US5 review rounds 1 and 3).
+_NOT_TEXT = (ALLOWED_TYPES - TEXT_TYPES) | {"application/zip"}
 
 MAX_NAME_BYTES = 255
 MAX_SLUG_CHARS = 100
@@ -157,12 +159,10 @@ def sniff(data: bytes, expected: str) -> str | None:
     """The type the bytes really are, judged against what the extension says they should be;
     None when they don't match it."""
     if expected in TEXT_TYPES:
-        # Valid UTF-8 without NUL, and not a known binary format (an all-ASCII PDF is still a
-        # PDF). Formats whose signature is just two ASCII letters (BMP "BM", EXE "MZ") are
-        # ignored here, or a CSV starting "BMI,..." would look binary (US5 review). Real
-        # BMP and EXE files fail the UTF-8/NUL test anyway.
+        # Valid UTF-8 without NUL, and not one of the other accepted types (`_NOT_TEXT`).
+        # Real binaries of other kinds fail the UTF-8/NUL test.
         guessed = filetype.guess(data)
-        binary = guessed is not None and guessed.mime not in _WEAK_SIGNATURES
+        binary = guessed is not None and guessed.mime in _NOT_TEXT
         return expected if not binary and _is_utf8_text(data) else None
     guessed = filetype.guess(data)
     if guessed is None:

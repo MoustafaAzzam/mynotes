@@ -487,7 +487,9 @@ describe("review fixes, round 2 (US5)", () => {
   it("a file gone from Storage is reported as no longer available", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response("{}", { status: 400 }));
+      .mockResolvedValue(
+        new Response(JSON.stringify({ statusCode: "404", code: "NoSuchKey" }), { status: 400 }),
+      );
     await renderEditor(makeNote({ attachments: [{ ...PDF, status: "attached" }] }));
     await userEvent.click(within(list()).getByRole("button", { name: "Download تقرير.pdf" }));
     await waitFor(() =>
@@ -521,5 +523,39 @@ describe("review fixes, round 2 (US5)", () => {
     await waitFor(() => expect(saved).toEqual(["file.pdf"]));
     click.mockRestore();
     fetchMock.mockRestore();
+  });
+});
+
+describe("review fixes, round 3 (US5)", () => {
+  it("an expired link is not mistaken for a missing file", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ statusCode: "400", code: "InvalidJWT" }), { status: 400 }),
+      );
+    await renderEditor(makeNote({ attachments: [{ ...PDF, status: "attached" }] }));
+    await userEvent.click(within(list()).getByRole("button", { name: "Download تقرير.pdf" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Couldn't download the file. Try again."),
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("a file refused at the limit can be retried once there is room", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) =>
+      attachment({
+        id: `c0000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`,
+        original_filename: `f${i}.png`,
+        status: "attached",
+      }),
+    );
+    files.upload.mockResolvedValue(attachment());
+    await renderEditor(makeNote({ attachments: twenty, attachment_count: 20 }));
+    await pick(file("photo.png"));
+    expect(await within(list()).findByText("A note can have at most 20 files")).toBeInTheDocument();
+    expect(files.upload).not.toHaveBeenCalled();
+    await userEvent.click(within(list()).getByRole("button", { name: "Remove f0.png" }));
+    await userEvent.click(within(list()).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(files.upload).toHaveBeenCalledTimes(1));
   });
 });

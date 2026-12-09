@@ -49,7 +49,11 @@ class FakeStorage:
 
 async def _reset(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        await conn.execute(text("delete from app.storage_cleanup_jobs"))
+        # Only the test users' jobs: the local database is shared with E2E accounts.
+        await conn.execute(
+            text("delete from app.storage_cleanup_jobs where user_id in (:a, :b)"),
+            {"a": USER_A, "b": USER_B},
+        )
         await conn.execute(text("delete from app.audit_events where actor = 'job:cleanup'"))
 
 

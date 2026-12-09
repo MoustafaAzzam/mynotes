@@ -68,3 +68,23 @@ Round 2 had an important finding, so round 3 reviews the round-2 fixes.
 
 Verification: backend unit 277 and attachment/expiry/delete integration 33; pgTAP 137;
 frontend 251 unit tests; attachments E2E on all 6 projects.
+
+Full E2E after round 2: 130 passed; the 2 failures (US2 "save new note" on tablet-light and
+desktop-light, both timeouts under load) passed when re-run alone.
+
+## Round 3: 1 important, 5 nits; 5 fixed, 1 left by choice
+
+Reviewed `c995bef..ef1cc58` (the round-2 fixes) in one run.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 28 | important | Round 2's text check refused ordinary text starting with other short ASCII signatures (`ID3` = MP3, `%!` = PostScript, ...) | Reversed: a text upload is refused only if it is really another accepted type (PDF, image, Office/ZIP) | `test_filetypes.py`: `ID3,...` CSV and `%!...` text accepted |
+| 29 | nit | Download treated any Storage 400/404 as "no longer available" (an expired link or a proxy also gives those) | Only Storage's own `NoSuchKey` / `not_found` answer counts, as in the API's cleanup job | "an expired link is not mistaken for a missing file" |
+| 30 | nit | Files refused at pick time for the 20-file limit could never be retried | Offered Retry (type and size refusals still are not) | "a file refused at the limit can be retried once there is room" |
+| 31 | nit | The note lock was `for update`, which also blocks other transactions' foreign-key checks against the note | `for no key update`, the lock the save's UPDATE takes anyway | race test still passes |
+| 32 | pre-existing | `test_cleanup_worker.py` still deleted every account's cleanup jobs | Scoped to users A and B | (fixture) |
+| 33 | nit, left | A file removed during a Save is not discarded if the editor closes before the Save ends | Not changed: discarding then would race the Save still sending it and could fail it. The staged file expires within 24 h, as any abandoned upload does | — |
+
+Round 3 had an important finding, so round 4 reviews the round-3 fixes.
+
+Verification: backend unit 279, cleanup-worker and attachment integration 41; frontend 253.
