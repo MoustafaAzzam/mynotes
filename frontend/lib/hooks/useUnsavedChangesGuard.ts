@@ -28,8 +28,9 @@ export interface UnsavedChangesGuard {
   discard(): void;
   /** Guarded programmatic navigation. */
   router: GuardedRouter;
-  /** Navigate without asking (the changes are already accounted for). */
-  leave(href: string): void;
+  /** Navigate without asking (the changes are already accounted for). `replace` drops the
+   * current page from history (e.g. after it was deleted). */
+  leave(href: string, options?: { replace?: boolean }): void;
   /** Remove the Back-button sentinel (after a save). Resolves when history has settled. */
   release(): Promise<void>;
 }
@@ -180,9 +181,9 @@ export function useUnsavedChangesGuard(isDirty: boolean): UnsavedChangesGuard {
   }, []);
 
   const leave = useCallback(
-    (href: string) => {
+    (href: string, options?: { replace?: boolean }) => {
       bypassRef.current = true;
-      void release().then(() => router.push(href));
+      void release().then(() => (options?.replace ? router.replace(href) : router.push(href)));
     },
     [release, router],
   );

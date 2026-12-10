@@ -61,6 +61,9 @@ class CurrentUser:
     id: uuid.UUID
     email: str | None
     claims: Mapping[str, Any] = field(repr=False)
+    # The verified bearer token itself, for calls made on the user's behalf (Storage, US5).
+    # Never logged or compared.
+    access_token: str = field(default="", repr=False, compare=False)
 
 
 DeletionLookup = Callable[[uuid.UUID], Awaitable[bool]]
@@ -179,6 +182,7 @@ class TokenVerifier:
             id=user_id,
             email=email if isinstance(email, str) else None,
             claims=MappingProxyType(dict(claims)),
+            access_token=token,
         )
 
 

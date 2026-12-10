@@ -17,6 +17,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import RequestContextMiddleware, configure_logging, get_logger
 from app.core.security import PendingDeletionCache, TokenVerifier, install_http_security
 from app.integrations.supabase.jwks import JWKSClient
+from app.integrations.supabase.storage import StorageClient
 
 API_DESCRIPTION = (
     "Private personal notes API (MVP). All endpoints except `/api/v1/health` and "
@@ -57,6 +58,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.jwks = jwks
     app.state.token_verifier = TokenVerifier(jwks, issuer=settings.jwt_issuer)
     app.state.pending_deletions = PendingDeletionCache()
+    publishable_key = settings.supabase_publishable_key.get_secret_value()
+    # Storage calls act as the signed-in user (publishable key + their token), so the bucket
+    # policies apply (US5). Tests replace this factory.
+    app.state.storage_for_user = lambda access_token: StorageClient.for_user(
+        settings.supabase_base_url, publishable_key, access_token
+    )
 
     register_exception_handlers(app)
     install_http_security(app, settings)

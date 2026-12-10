@@ -27,6 +27,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         frozen=True,
+        hide_input_in_errors=True,  # a validation error must never print secret values
     )
 
     environment: Literal["local", "test", "production"] = "local"
@@ -39,10 +40,14 @@ class Settings(BaseSettings):
 
     # Present only on the cron job; the web service refuses to start with it (research R18).
     supabase_secret_key: SecretStr | None = None
+    # Likewise the owner database URL (bypasses RLS): read only to refuse it.
+    service_database_url: SecretStr | None = None
 
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    attach_max_bytes: int = Field(default=10 * MIB, gt=0, le=50 * MIB)
+    # At most the bucket's own limit (migration 20261202000800, 10 MiB): a larger value would
+    # pass the API's checks and then fail at Storage (US5 review).
+    attach_max_bytes: int = Field(default=10 * MIB, gt=0, le=10 * MIB)
     avatar_max_bytes: int = Field(default=2 * MIB, gt=0, le=10 * MIB)
     json_body_max_bytes: int = Field(default=2 * MIB, gt=0, le=10 * MIB)
 
@@ -86,12 +91,16 @@ class Settings(BaseSettings):
         return f"{self.supabase_base_url}/auth/v1/.well-known/jwks.json"
 
     def assert_safe_for_web(self) -> None:
-        """The web process must never hold the privileged secret key (research R18)."""
-        if self.supabase_secret_key is not None:
-            raise ConfigError(
-                "SUPABASE_SECRET_KEY is set: it belongs to the cron job only. "
-                "Remove it from the web service environment."
-            )
+        """The web process must never hold privileged credentials (research R18)."""
+        for name, value in (
+            ("SUPABASE_SECRET_KEY", self.supabase_secret_key),
+            ("SERVICE_DATABASE_URL", self.service_database_url),
+        ):
+            if value is not None and value.get_secret_value():  # blank counts as unset
+                raise ConfigError(
+                    f"{name} is set: it belongs to the cron job only. "
+                    "Remove it from the web service environment."
+                )
 
 
 @lru_cache(maxsize=1)

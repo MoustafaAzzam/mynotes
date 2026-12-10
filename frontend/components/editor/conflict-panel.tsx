@@ -20,7 +20,20 @@ import type { Note } from "@/lib/api/notes";
 import { plainText } from "@/lib/editor/blank";
 import { draftFromNote, type NoteDraft } from "@/lib/notes/draft";
 
-function Column({ id, heading, draft }: { id: string; heading: string; draft: NoteDraft }) {
+function Column({
+  id,
+  heading,
+  draft,
+  tagNames,
+}: {
+  id: string;
+  heading: string;
+  draft: NoteDraft;
+  tagNames: Record<string, string>;
+}) {
+  const tags = draft.tagIds
+    .map((t) => tagNames[t] ?? "Unknown tag")
+    .sort((a, b) => a.localeCompare(b));
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2 rounded-md border p-3">
       <h3 id={id} className="text-sm font-semibold">
@@ -36,7 +49,9 @@ function Column({ id, heading, draft }: { id: string; heading: string; draft: No
         <dt className="text-muted-foreground">Color</dt>
         <dd>{draft.color ?? "None"}</dd>
         <dt className="text-muted-foreground">Tags</dt>
-        <dd>{draft.tagIds.length}</dd>
+        <dd className="break-words" dir="auto">
+          {tags.length > 0 ? tags.join(", ") : "None"}
+        </dd>
         <dt className="text-muted-foreground">Attachments</dt>
         <dd>{draft.attachmentIds.length}</dd>
       </dl>
@@ -53,12 +68,15 @@ function Column({ id, heading, draft }: { id: string; heading: string; draft: No
 export function ConflictPanel({
   latest,
   mine,
+  tagNames = {},
   onLoadLatest,
   onUseMine,
   onCopyMine,
 }: {
   latest: Note | null;
   mine: NoteDraft;
+  /** Names for tag ids (the latest version's own tags are always included). */
+  tagNames?: Record<string, string>;
   onLoadLatest: () => void;
   onUseMine: () => void;
   onCopyMine: () => void;
@@ -66,6 +84,9 @@ export function ConflictPanel({
   const [confirming, setConfirming] = useState(false);
   const open = latest !== null;
   const changedAt = latest ? new Date(latest.updated_at).toLocaleString() : "";
+  const names = latest
+    ? { ...tagNames, ...Object.fromEntries(latest.tags.map((t) => [t.id, t.name])) }
+    : tagNames;
 
   return (
     <AlertDialog open={open} onOpenChange={() => undefined}>
@@ -84,8 +105,9 @@ export function ConflictPanel({
               id="conflict-latest"
               heading="Latest saved version"
               draft={draftFromNote(latest)}
+              tagNames={names}
             />
-            <Column id="conflict-mine" heading="Your version" draft={mine} />
+            <Column id="conflict-mine" heading="Your version" draft={mine} tagNames={names} />
           </div>
 
           {confirming ? (

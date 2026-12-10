@@ -15,6 +15,7 @@ import {
 
 import { getApiClient } from "@/lib/api";
 import { safeNext } from "@/lib/auth/redirect";
+import { rememberSearch } from "@/lib/notes/search-memory";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 /**
@@ -103,6 +104,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return false;
         }
         lastUserId.current = next.id;
+      } else {
+        rememberSearch(""); // signed out (here or elsewhere): the search text goes too
       }
       setUser(next);
       return true;
@@ -180,6 +183,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
     lastUserId.current = null;
     queryClient.clear();
+    rememberSearch(""); // never carried over to the next account on this tab (US3 review)
     setUser(null);
   }, [queryClient]);
 
