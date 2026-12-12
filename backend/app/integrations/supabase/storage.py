@@ -25,6 +25,9 @@ import httpx
 
 TIMEOUT = httpx.Timeout(15.0, connect=3.0)
 MAX_ATTEMPTS = 3
+LIST_PAGE_SIZE = 1000
+MAX_LIST_DEPTH = 8  # app paths are two levels deep under the user's folder
+DELETE_BATCH_SIZE = 1000  # Storage's limit per bulk delete
 
 
 class StorageError(Exception):
@@ -156,6 +159,79 @@ class StorageClient:
         if res.status_code == 404:
             raise StorageError("STORAGE_UNEXPECTED_404")  # not Storage's own answer
         raise StorageError("STORAGE_4XX")
+
+    async def list_objects(self, bucket: str, prefix: str) -> list[str]:
+        """Every object path under `prefix` (a folder ending in `/`), at any depth up to
+        `MAX_LIST_DEPTH` (service calls: account deletion, R11).
+
+        Storage lists one folder level per call: folders come back without an `id`. Raises
+        `STORAGE_LIST_TOO_DEEP` rather than silently missing objects below the limit.
+        """
+        if not prefix.endswith("/"):
+            raise ValueError("prefix must be a folder ending in '/'")
+        found: list[str] = []
+        folders = [(prefix, 0)]
+        while folders:
+            folder, depth = folders.pop()
+            offset = 0
+            while True:
+                res = await self._idempotent(
+                    "POST",
+                    f"/storage/v1/object/list/{quote(bucket, safe='')}",
+                    json={
+                        "prefix": folder,
+                        "limit": LIST_PAGE_SIZE,
+                        "offset": offset,
+                        "sortBy": {"column": "name", "order": "asc"},
+                    },
+                )
+                entries = self._list_entries(res)
+                for entry in entries:
+                    name = entry.get("name")
+                    if not isinstance(name, str) or not name:
+                        raise StorageError("STORAGE_BAD_RESPONSE")
+                    if entry.get("id") is None:  # a folder
+                        if depth + 1 >= MAX_LIST_DEPTH:
+                            raise StorageError("STORAGE_LIST_TOO_DEEP")
+                        folders.append((f"{folder}{name}/", depth + 1))
+                    else:
+                        found.append(f"{folder}{name}")
+                if len(entries) < LIST_PAGE_SIZE:
+                    break
+                offset += LIST_PAGE_SIZE
+        return found
+
+    @staticmethod
+    def _list_entries(res: httpx.Response) -> list[dict[str, Any]]:
+        if not res.is_success:
+            if _error_code(res) == "NoSuchBucket":
+                raise StorageError("STORAGE_NO_BUCKET")
+            if _is_auth_failure(res):
+                raise StorageError("STORAGE_AUTH")
+            raise StorageError("STORAGE_4XX")
+        try:
+            body = res.json()
+        except ValueError:
+            raise StorageError("STORAGE_BAD_RESPONSE") from None
+        if not isinstance(body, list) or not all(isinstance(e, dict) for e in body):
+            raise StorageError("STORAGE_BAD_RESPONSE")
+        return body
+
+    async def delete_objects(self, bucket: str, paths: list[str]) -> None:
+        """Delete exactly these objects, in batches (service calls). Missing ones are ignored by
+        Storage; the caller lists again afterwards to confirm nothing is left."""
+        for start in range(0, len(paths), DELETE_BATCH_SIZE):
+            batch = paths[start : start + DELETE_BATCH_SIZE]
+            res = await self._idempotent(
+                "DELETE", f"/storage/v1/object/{quote(bucket, safe='')}", json={"prefixes": batch}
+            )
+            if res.is_success:
+                continue
+            if _error_code(res) == "NoSuchBucket":
+                raise StorageError("STORAGE_NO_BUCKET")
+            if _is_auth_failure(res):
+                raise StorageError("STORAGE_AUTH")
+            raise StorageError("STORAGE_4XX")
 
     async def upload_object(self, bucket: str, path: str, data: bytes, content_type: str) -> None:
         """Store a new object (user calls; never overwrites: `x-upsert: false`).

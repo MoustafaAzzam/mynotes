@@ -378,3 +378,50 @@ async def test_the_production_queries_run_unfiltered(service_engine: AsyncEngine
         await tx.rollback()
     assert job_id in {row.id for row in due}
     assert oldest is not None
+
+
+async def test_the_current_avatar_is_never_deleted(service_engine: AsyncEngine) -> None:
+    """US6: a new avatar's path is queued before its upload (the reservation). Once the profile
+    uses it, the job completes without deleting it; any other avatar object is deleted."""
+    current = f"{USER_A}/{uuid.uuid4()}/me.png"
+    old = f"{USER_A}/{uuid.uuid4()}/old.png"
+    async with service_engine.begin() as conn:
+        await conn.execute(
+            text("update app.profiles set avatar_path = :p where id = :u"),
+            {"p": current, "u": USER_A},
+        )
+    try:
+        jobs = []
+        for path in (current, old):
+            async with service_engine.begin() as conn:
+                jobs.append(
+                    (
+                        await conn.execute(
+                            text(
+                                "insert into app.storage_cleanup_jobs"
+                                " (user_id, bucket_id, object_path, reason)"
+                                " values (:u, 'profile-avatars', :p, 'avatar_replaced')"
+                                " returning id"
+                            ),
+                            {"u": USER_A, "p": path},
+                        )
+                    ).scalar_one()
+                )
+        storage = FakeStorage()
+        result = await _drain(service_engine, storage)
+        assert result.completed == 2
+        assert storage.calls == [("profile-avatars", old)]
+        for job_id in jobs:
+            assert (await _row(service_engine, job_id))["status"] == "completed"
+    finally:
+        async with service_engine.begin() as conn:
+            await conn.execute(
+                text("update app.profiles set avatar_path = null where id = :u"), {"u": USER_A}
+            )
+            await conn.execute(
+                text(
+                    "delete from app.storage_cleanup_jobs"
+                    " where bucket_id = 'profile-avatars' and user_id = :u"
+                ),
+                {"u": USER_A},
+            )

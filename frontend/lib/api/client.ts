@@ -6,7 +6,7 @@
  * - Errors are parsed from the envelope `{"error": {code, message, details, request_id}}` into
  *   a typed `ApiError` whose `kind` drives the UI:
  *     401 → refresh the session once and retry; still 401 → `sessionExpired` (+ event)
- *     401 ACCOUNT_DELETED → `accountDeleted` (no refresh)
+ *     401 ACCOUNT_DELETED → `accountDeleted` (no refresh; `onAccountDeleted` listeners told)
  *     403/404 → `notFound`;  409 → `conflict`;  413/415/422 → `validation`;
  *     428 → `preconditionRequired`;  429 → `rateLimited` (`retryAfterSeconds`);
  *     5xx → `service`;  fetch failure → `network`;  abort → `aborted`.
@@ -183,6 +183,7 @@ export class ApiClient {
   private readonly auth: AuthProvider;
   private readonly fetchImpl: typeof fetch;
   private readonly sessionExpiredListeners = new Set<Listener>();
+  private readonly accountDeletedListeners = new Set<Listener>();
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -194,6 +195,18 @@ export class ApiClient {
   onSessionExpired(listener: Listener): () => void {
     this.sessionExpiredListeners.add(listener);
     return () => this.sessionExpiredListeners.delete(listener);
+  }
+
+  /** Subscribe to "account deleted" (401 ACCOUNT_DELETED: the user requested deletion, US6).
+   * Returns an unsubscribe function. */
+  onAccountDeleted(listener: Listener): () => void {
+    this.accountDeletedListeners.add(listener);
+    return () => this.accountDeletedListeners.delete(listener);
+  }
+
+  private reportAccountDeleted(error: ApiError): ApiError {
+    for (const listener of this.accountDeletedListeners) listener(error);
+    return error;
   }
 
   get<T>(path: string, options?: RequestOptions): Promise<ApiResponse<T>> {
@@ -227,7 +240,7 @@ export class ApiClient {
 
     if (response.status === 401) {
       const error = await toApiError(response.clone());
-      if (error.kind === "accountDeleted") throw error;
+      if (error.kind === "accountDeleted") throw this.reportAccountDeleted(error);
       // Refresh exactly once, then retry once.
       token = await this.auth.refresh();
       if (token) {
@@ -247,6 +260,8 @@ export class ApiClient {
               });
         if (final.kind === "sessionExpired") {
           for (const listener of this.sessionExpiredListeners) listener(final);
+        } else {
+          this.reportAccountDeleted(final);
         }
         throw final;
       }

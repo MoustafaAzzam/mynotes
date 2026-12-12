@@ -48,6 +48,12 @@ def app(mock_jwks: MockJWKS) -> FastAPI:
     application = create_app(make_settings())
     install_jwks(application, mock_jwks.client())
 
+    # No database in unit tests: nobody has requested deletion unless a test says so.
+    async def nobody_pending(_user_id: uuid.UUID) -> bool:
+        return False
+
+    application.state.pending_deletions.set_lookup(nobody_pending)
+
     @application.get("/api/v1/_probe")
     async def probe(user: CurrentUserDep) -> dict[str, str]:
         return {"user_id": str(user.id)}

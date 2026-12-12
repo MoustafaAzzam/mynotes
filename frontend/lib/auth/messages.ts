@@ -25,6 +25,7 @@ export const MESSAGES = {
   network: "Can't reach MyNotes. Check your connection and try again.",
   service: "Something went wrong on our side. Try again in a moment.",
   googleIncomplete: "Google sign-in didn't finish. Try again, or use your email and password.",
+  accountDeleted: "This account has been deleted. Its notes and files are being removed.",
   resetLinkInvalid:
     "That reset link didn't work. Links work once, expire after an hour, and must be opened in the same browser that asked for them. Request a new one below, then open it in this browser.",
   currentPasswordRequired: "For your security, changing your password needs a fresh reset link.",

@@ -3,9 +3,10 @@
 /**
  * Workspace sidebar (T094; research R21): All notes, Pinned, and the Tags panel. At 1280 px
  * and wider it sits beside the content; narrower screens open the same panel as a drawer from
- * the header's menu button. Profile joins with US6; the responsive three-pane layout is T135.
+ * the header's menu button. Profile is linked at the bottom (US6); the responsive three-pane
+ * layout is T135.
  */
-import { FileText, Menu, Pin } from "lucide-react";
+import { FileText, Menu, Pin, UserRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -72,6 +73,11 @@ function SidebarContent() {
         </NavLink>
       </nav>
       <TagManager />
+      <nav aria-label="Account" className="grid gap-0.5">
+        <NavLink href="/app/profile" current={pathname === "/app/profile"} icon={UserRound}>
+          Profile
+        </NavLink>
+      </nav>
     </div>
   );
 }

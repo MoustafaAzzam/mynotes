@@ -47,6 +47,8 @@ EXTENSION_TYPES: dict[str, str] = {
 }
 ALLOWED_TYPES = frozenset(EXTENSION_TYPES.values())
 IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+# Avatars (spec Assumptions; data-model "Validation rules"): no GIF, no documents.
+AVATAR_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 TEXT_TYPES = frozenset({"text/plain", "text/markdown", "text/csv"})
 _OOXML_MAIN_PART = {
     DOCX: "word/document.xml",
@@ -204,15 +206,23 @@ def declared_matches(declared: str | None, content_type: str) -> bool:
     return claim in _DECLARED_ALIASES.get(content_type, frozenset({content_type}))
 
 
-def check_file(data: bytes, raw_name: str, declared: str | None, *, max_bytes: int) -> CheckedFile:
-    """Accept the upload or raise 413 / 415. `data` must already be capped by the reader."""
+def check_file(
+    data: bytes,
+    raw_name: str,
+    declared: str | None,
+    *,
+    max_bytes: int,
+    allowed: frozenset[str] = ALLOWED_TYPES,
+) -> CheckedFile:
+    """Accept the upload or raise 413 / 415. `data` must already be capped by the reader.
+    `allowed` narrows the allow-list (avatars)."""
     if len(data) > max_bytes:
         raise FileTooLarge(f"The file is larger than {max_bytes // (1024 * 1024)} MB.")
     if not data:
         raise UnsupportedMediaType("The file is empty.")
     display = sanitize_filename(raw_name)
     expected = EXTENSION_TYPES.get(extension_of(display))
-    if expected is None:
+    if expected is None or expected not in allowed:
         raise UnsupportedMediaType("This file type isn't supported.")
     content_type = sniff(data, expected)
     if content_type is None or not declared_matches(declared, content_type):

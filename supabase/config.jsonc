@@ -140,8 +140,9 @@
     // The maximum file size allowed (e.g. "5MB", "500KB").
     "file_size_limit": "50MiB",
 
-    // MyNotes (T115): mirrors migration 20261202000800_storage_note_attachments.sql, which
-    // creates the bucket and its policies (research R9). Keep the two in step.
+    // MyNotes (T115, T127): mirrors migrations 20261202000800_storage_note_attachments.sql and
+    // 20261202001000_profile_account.sql, which create the buckets and their policies
+    // (research R9, R11). Keep them in step.
     "buckets": {
       "note-attachments": {
         "public": false,
@@ -159,6 +160,11 @@
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         ]
+      },
+      "profile-avatars": {
+        "public": false,
+        "file_size_limit": "2MiB",
+        "allowed_mime_types": ["image/jpeg", "image/png", "image/webp"]
       }
     },
 

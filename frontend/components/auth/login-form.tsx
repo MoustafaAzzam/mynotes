@@ -26,8 +26,9 @@ interface LoginFormProps {
    */
   onSuccess?: (user: User | null) => void;
   defaultEmail?: string;
-  /** `google`: a Google sign-in came back from `/auth/callback` without a session. */
-  initialError?: "google";
+  /** `google`: a Google sign-in came back from `/auth/callback` without a session.
+   * `account_deleted`: the API refused the account because its deletion was requested (US6). */
+  initialError?: "google" | "account_deleted";
 }
 
 type FieldErrors = { email?: string; password?: string };
@@ -41,7 +42,11 @@ export function LoginForm({ next, onSuccess, defaultEmail = "", initialError }: 
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<FormError>(
-    initialError === "google" ? { message: MESSAGES.googleIncomplete } : null,
+    initialError === "google"
+      ? { message: MESSAGES.googleIncomplete }
+      : initialError === "account_deleted"
+        ? { message: MESSAGES.accountDeleted }
+        : null,
   );
   const [pending, setPending] = useState(false);
   const embedded = onSuccess !== undefined;

@@ -201,6 +201,27 @@ describe("ApiClient", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
+  it("ACCOUNT_DELETED tells the onAccountDeleted listeners (US6)", async () => {
+    const { client } = setup([envelope(401, "ACCOUNT_DELETED")]);
+    const listener = vi.fn();
+    const unsubscribe = client.onAccountDeleted(listener);
+    const err = await catchError(client.get("/x"));
+    expect(listener).toHaveBeenCalledWith(err);
+    unsubscribe();
+  });
+
+  it("ACCOUNT_DELETED after a refresh is reported the same way", async () => {
+    const { client } = setup([envelope(401, "UNAUTHORIZED"), envelope(401, "ACCOUNT_DELETED")]);
+    const deleted = vi.fn();
+    const expired = vi.fn();
+    client.onAccountDeleted(deleted);
+    client.onSessionExpired(expired);
+    const err = await catchError(client.get("/x"));
+    expect(err.kind).toBe("accountDeleted");
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(expired).not.toHaveBeenCalled();
+  });
+
   it("maps a 2xx non-JSON body to an ApiError of kind 'service'", async () => {
     const { client } = setup([new Response("<html>proxy</html>", { status: 200 })]);
     const err = await catchError(client.get("/x"));

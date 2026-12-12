@@ -28,6 +28,9 @@ class JobSettings(BaseSettings):
     service_database_url: SecretStr
     supabase_secret_key: SecretStr
     cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
+    # The account-deletion final sweep waits this long after the auth user is deleted: the
+    # access-token lifetime (1 h by default) plus a margin (research R11, T130).
+    account_final_sweep_delay_minutes: int = Field(default=65, ge=0, le=24 * 60)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("supabase_secret_key")

@@ -76,8 +76,8 @@ async def _no_pending_deletions(_user_id: uuid.UUID) -> bool:
 class PendingDeletionCache:
     """Answers "has this user requested account deletion?" with a 60 s cache (research R4).
 
-    The lookup is supplied by the profiles module once `app.account_deletion_requests` exists
-    (US6); until then nobody is pending.
+    The app supplies the lookup (profiles module, US6: the user's row in
+    `app.account_deletion_requests`); the default, used by unit tests, finds nobody pending.
     """
 
     MAX_ENTRIES = 10_000

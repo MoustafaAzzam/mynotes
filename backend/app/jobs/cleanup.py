@@ -77,6 +77,17 @@ _AUDIT = text(
     " values (:actor, 'storage.object_deleted', :user_id, cast(:metadata as jsonb))"
 )
 _KEEPALIVE = text("select 1")
+# A new avatar's path is queued before its upload (app.reserve_avatar_upload, US6), so it is
+# removed even if the API dies before recording it. Once it is the profile's current avatar,
+# that reservation must not delete it: it is completed without touching Storage.
+_IS_CURRENT_AVATAR = text(
+    "select exists (select 1 from app.profiles where id = :user_id and avatar_path = :path)"
+)
+_KEPT = text(
+    "update app.storage_cleanup_jobs set status = 'completed', completed_at = now(),"
+    " attempt_count = attempt_count + 1, last_error_code = null"
+    " where id = :id and status = 'pending'"
+)
 _OLDEST_SQL = (
     "select extract(epoch from now() - min(created_at))"
     " from app.storage_cleanup_jobs where status = 'pending'{users}"
@@ -147,6 +158,17 @@ async def _complete(engine: AsyncEngine, job: Row[Any]) -> None:
             )
 
 
+async def _keep_current_avatar(engine: AsyncEngine, job: Row[Any]) -> bool:
+    """True (and the job completed) when the object is the profile's current avatar."""
+    async with engine.begin() as conn:
+        params = {"user_id": job.user_id, "path": job.object_path}
+        if not (await conn.execute(_IS_CURRENT_AVATAR, params)).scalar_one():
+            return False
+        await conn.execute(_KEPT, {"id": job.id})
+    log.info("cleanup_job_kept_current_avatar", job_id=str(job.id))
+    return True
+
+
 async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -> str | None:
     """One job, start to finish. None when the object is confirmed gone and recorded, else the
     failure code."""
@@ -155,6 +177,8 @@ async def _process(engine: AsyncEngine, storage: ObjectDeleter, job: Row[Any]) -
         await _fail(engine, job.id, attempts, "UNSAFE_PATH", job.bucket_id)
         return "UNSAFE_PATH"
     try:
+        if job.bucket_id == "profile-avatars" and await _keep_current_avatar(engine, job):
+            return None
         await storage.delete_object(job.bucket_id, job.object_path)
         await _complete(engine, job)
     except StorageError as exc:

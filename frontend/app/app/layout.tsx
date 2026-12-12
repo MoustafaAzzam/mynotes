@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 
+import { AccountDeletedGate } from "@/components/auth/account-deleted-gate";
 import { AccountMenu } from "@/components/auth/account-menu";
 import { SessionExpiredDialog } from "@/components/auth/session-expired-dialog";
 import { Sidebar, SidebarDrawer } from "@/components/layout/sidebar";
@@ -35,6 +36,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col">{children}</div>
       </div>
       <SessionExpiredDialog />
+      <AccountDeletedGate />
     </div>
   );
 }
