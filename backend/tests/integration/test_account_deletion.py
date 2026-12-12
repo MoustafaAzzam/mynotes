@@ -580,3 +580,20 @@ async def test_end_to_end_with_real_storage_and_auth(
         )
         assert left.scalar_one() == 0
     assert set((await _app_row_counts(owner, user_id)).values()) == {0}
+
+
+async def test_a_setup_failure_stops_the_run(owner: AsyncEngine, new_user: NewUser) -> None:
+    """US6 review: a wrong key or missing bucket fails every request the same way, so only the
+    first one spends an attempt; the others wait untouched for the fix."""
+    first, second = await new_user(), await new_user()
+    await _insert_request(owner, first)
+    await _insert_request(owner, second)
+    storage, auth = FakeStorage(), FakeAuthAdmin(owner)
+    storage.list_error = StorageError("STORAGE_AUTH")
+
+    result = await _advance(owner, storage, auth, [first, second])
+    assert result.processed == 1 and result.failed == 1
+    rows = [await _request(owner, u) for u in (first, second)]
+    assert sorted(r.attempt_count for r in rows) == [0, 1]
+    untouched = next(r for r in rows if r.attempt_count == 0)
+    assert untouched.last_error_code is None and untouched.due_s <= 0

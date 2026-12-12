@@ -17,8 +17,10 @@ export function ProfileScreen() {
   const query = useQuery({
     queryKey: profileKeys.all,
     queryFn: ({ signal }) => profileApi.get(signal),
-    // The avatar URL lives 60 s: fetch a fresh one whenever the page opens.
+    // The avatar URL lives 60 s: fetch a fresh one whenever the page opens, and don't keep an
+    // old copy around longer than the URL lives (US6 review).
     refetchOnMount: "always",
+    gcTime: 50_000,
     refetchOnWindowFocus: false,
   });
   const profile = query.data;

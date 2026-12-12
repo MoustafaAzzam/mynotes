@@ -47,16 +47,19 @@ BUCKETS = ("note-attachments", "profile-avatars")
 DEFAULT_BATCH = 20
 # Access tokens live 1 h (Supabase default); 5 min of margin for clock skew and the API leeway.
 DEFAULT_FINAL_SWEEP_DELAY = timedelta(minutes=65)
-ALERT_AT_ONCE = frozenset(
+# Failures about the setup, not one request (wrong key, missing bucket, wrong base URL): every
+# request would fail the same way, so the run stops at the first one and the others keep their
+# attempts and backoff (as the cleanup drain, US4 review round 7; US6 review).
+SETUP_FAILURES = frozenset(
     {
         "STORAGE_AUTH",
         "STORAGE_NO_BUCKET",
-        "STORAGE_LIST_TOO_DEEP",
+        "STORAGE_UNEXPECTED_404",
         "AUTH_FORBIDDEN",
         "AUTH_UNEXPECTED_404",
-        "UNSAFE_PATH",
     }
 )
+ALERT_AT_ONCE = SETUP_FAILURES | {"UNSAFE_PATH", "STORAGE_LIST_TOO_DEEP"}
 
 _LOCK = text(
     "select pg_try_advisory_xact_lock(hashtextextended('app.jobs:advance_account_deletions', 0))"
@@ -190,7 +193,8 @@ async def _process(
     request: Row[Any],
     final_sweep_delay: timedelta,
 ) -> str:
-    """Advance one request as far as it may go now: 'completed', 'waiting' or 'failed'."""
+    """Advance one request as far as it may go now: 'completed', 'waiting', or the failure
+    code."""
     user_id: uuid.UUID = request.user_id
     current: str = request.status
     attempts = request.attempt_count + 1
@@ -220,7 +224,7 @@ async def _process(
                 return "waiting"  # the final sweep runs once old tokens have expired
             continue
         await _fail(engine, user_id, current, attempts, code)
-        return "failed"
+        return code
     return "completed"
 
 
@@ -253,8 +257,11 @@ async def advance_account_deletions(
             outcome = await _process(engine, storage, auth, request, final_sweep_delay)
             if outcome == "completed":
                 result.completed += 1
-            elif outcome == "failed":
+            elif outcome != "waiting":
                 result.failed += 1
+                if outcome in SETUP_FAILURES:
+                    log.warning("account_deletion_run_stopped", code=outcome)
+                    break
     log.info(
         "account_deletion_run",
         processed=result.processed,

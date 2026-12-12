@@ -4,14 +4,16 @@
  * with pre-checks, and account deletion that needs DELETE typed and then signs out.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProfileScreen } from "@/components/profile/profile-screen";
 import { ApiError } from "@/lib/api/client";
 import type { Profile } from "@/lib/api/profile";
+import { resetLeaveDeletedAccount } from "@/lib/auth/leave-deleted-account";
+import { resetForcedLeave } from "@/lib/navigation/forced-leave";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -69,10 +71,16 @@ async function choose(file: File) {
   });
 }
 
+const locationReplace = vi.fn();
+
 beforeEach(() => {
   vi.clearAllMocks();
   session.signOut.mockResolvedValue(undefined);
+  resetLeaveDeletedAccount();
+  resetForcedLeave();
+  vi.stubGlobal("location", { ...window.location, replace: locationReplace });
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("viewing", () => {
   it("shows the email, the display name and a placeholder without an avatar", async () => {
@@ -136,6 +144,17 @@ describe("display name", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("at most 80 characters");
   });
 
+  it("counts characters as the API does (an emoji or a decomposed accent is one)", async () => {
+    await renderScreen();
+    const input = screen.getByLabelText("Display name");
+    await userEvent.clear(input);
+    await userEvent.type(input, "😀".repeat(50) + "é".repeat(30));
+    expect(input).not.toHaveAttribute("aria-invalid");
+    api.updateDisplayName.mockResolvedValue(profile({ display_name: "ok" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(api.updateDisplayName).toHaveBeenCalledOnce();
+  });
+
   it("shows the server's validation message", async () => {
     await renderScreen();
     await userEvent.type(screen.getByLabelText("Display name"), "!");
@@ -182,6 +201,29 @@ describe("avatar", () => {
     expect(screen.getByRole("img", { name: "No avatar" })).toBeInTheDocument();
   });
 
+  it("shows the server's own reason when it gives one", async () => {
+    await renderScreen();
+    api.putAvatar.mockRejectedValue(
+      new ApiError({
+        kind: "validation",
+        status: 415,
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        message: "The file's contents don't match its type.",
+      }),
+    );
+    await choose(image("me.png"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The file's contents don't match its type.",
+    );
+  });
+
+  it("says so when the avatar can't be loaded (not 'No avatar')", async () => {
+    await renderScreen(profile({ avatar_url: SIGNED }));
+    fireEvent.error(screen.getByRole("img", { name: "Your avatar" }));
+    expect(screen.getByRole("img", { name: "Avatar couldn't be loaded" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "No avatar" })).not.toBeInTheDocument();
+  });
+
   it("removes the avatar and shows the placeholder again", async () => {
     await renderScreen(profile({ avatar_url: SIGNED }));
     api.removeAvatar.mockResolvedValue(profile());
@@ -213,13 +255,26 @@ describe("account deletion", () => {
     api.requestDeletion.mockResolvedValue({ status: "requested", requested_at: "x" });
     await userEvent.click(confirm);
     await waitFor(() =>
-      expect(router.replace).toHaveBeenCalledWith("/login?error=account_deleted"),
+      expect(locationReplace).toHaveBeenCalledWith("/login?error=account_deleted"),
     );
     expect(api.requestDeletion).toHaveBeenCalledOnce();
     expect(session.signOut).toHaveBeenCalledOnce();
   });
 
-  it("an existing request (ACCOUNT_DELETED) signs out the same way", async () => {
+  it("a failed sign-out after the deletion still leaves and never says it failed", async () => {
+    const dialog = await openDialog();
+    await userEvent.type(within(dialog).getByLabelText("Type DELETE to confirm"), "DELETE");
+    api.requestDeletion.mockResolvedValue({ status: "requested", requested_at: "x" });
+    session.signOut.mockRejectedValue(new Error("storage unavailable"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+    await waitFor(() =>
+      expect(locationReplace).toHaveBeenCalledWith("/login?error=account_deleted"),
+    );
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+  });
+
+  it("an existing request (ACCOUNT_DELETED) leaves once, through the shared path", async () => {
     const dialog = await openDialog();
     await userEvent.type(within(dialog).getByLabelText("Type DELETE to confirm"), "DELETE");
     api.requestDeletion.mockRejectedValue(
@@ -227,8 +282,12 @@ describe("account deletion", () => {
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
     await waitFor(() =>
-      expect(router.replace).toHaveBeenCalledWith("/login?error=account_deleted"),
+      expect(locationReplace).toHaveBeenCalledWith("/login?error=account_deleted"),
     );
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    // The gate gets the same answer; the shared path runs once for both (US6 review).
+    expect(session.signOut).toHaveBeenCalledOnce();
+    expect(locationReplace).toHaveBeenCalledOnce();
   });
 
   it("keeps the dialog open with a reason when the request fails", async () => {
@@ -238,7 +297,7 @@ describe("account deletion", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Check your connection");
     expect(session.signOut).not.toHaveBeenCalled();
-    expect(router.replace).not.toHaveBeenCalled();
+    expect(locationReplace).not.toHaveBeenCalled();
   });
 
   it("Cancel changes nothing", async () => {

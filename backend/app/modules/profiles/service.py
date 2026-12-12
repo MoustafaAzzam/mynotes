@@ -61,8 +61,9 @@ async def _avatar_url(
         async with storage_for_user(user.access_token) as storage:
             return await storage.create_signed_url(BUCKET, path, SIGNED_URL_SECONDS)
     except StorageError as exc:
-        missing = exc.code == "STORAGE_NOT_FOUND"
-        log.warning("avatar_sign_failed", code=exc.code, alert=missing)
+        # Not an alert even when the object is missing: a concurrent replace and the cleanup
+        # job can remove the old object between reading the path and signing it (US6 review).
+        log.warning("avatar_sign_failed", code=exc.code)
         return None
 
 

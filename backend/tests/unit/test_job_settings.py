@@ -78,3 +78,17 @@ async def test_a_failing_step_raises_an_alert(
     assert ok is False
     failed = [log for log in logs if log["event"] == "job_step_failed"]
     assert failed and failed[0].get("alert") is True
+
+
+@pytest.mark.parametrize("minutes", ["0", "5", "60"])
+def test_a_final_sweep_shorter_than_the_token_lifetime_is_rejected(
+    job_env: None, monkeypatch: pytest.MonkeyPatch, minutes: str
+) -> None:
+    """US6 review: a sweep before old tokens expire could miss a late avatar upload."""
+    monkeypatch.setenv("ACCOUNT_FINAL_SWEEP_DELAY_MINUTES", minutes)
+    with pytest.raises(ValidationError):
+        JobSettings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_the_final_sweep_defaults_to_65_minutes(job_env: None) -> None:
+    assert JobSettings(_env_file=None).account_final_sweep_delay_minutes == 65  # type: ignore[call-arg]

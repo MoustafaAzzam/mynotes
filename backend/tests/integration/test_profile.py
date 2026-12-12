@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.integrations.supabase.storage import StorageClient
+from app.integrations.supabase.storage import StorageClient, StorageError
 from app.jobs.service_db import create_service_engine
 from app.main import create_app
 from tests.integration.conftest import (
@@ -434,3 +434,17 @@ async def test_another_user_cannot_touch_my_avatar(
     assert (await _profile_row(owner, USER_A)).avatar_path == mine
     assert (await _profile_row(owner, USER_B)).avatar_path.startswith(f"{USER_B}/")
     assert await _object_names(owner, USER_A) == [mine]
+
+
+async def test_storage_refuses_an_avatar_upload_that_skipped_the_api(
+    api_app: FastAPI, mint_token: MintToken, owner: AsyncEngine
+) -> None:
+    """US6 review: the bucket accepts only paths the API reserved, so a user's own token cannot
+    store unchecked (and never cleaned up) files in their avatar folder."""
+    path = f"{USER_A}/{uuid.uuid4()}/direct.png"
+    storage: StorageClient = api_app.state.storage_for_user(mint_token(USER_A))
+    async with storage:
+        with pytest.raises(StorageError) as raised:
+            await storage.upload_object(BUCKET, path, PNG, "image/png")
+    assert raised.value.code in {"STORAGE_AUTH", "STORAGE_4XX"}
+    assert await _object_names(owner, USER_A) == []

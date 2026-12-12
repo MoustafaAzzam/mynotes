@@ -7,6 +7,7 @@
 -- also queues the NEW path, due in an hour (`app.reserve_avatar_upload`): if the API dies
 -- between the upload and the update, the object is still removed. The cleanup worker never
 -- deletes the object a profile currently uses, so the reservation is harmless once recorded.
+-- Storage accepts an avatar upload only for a reserved path.
 --
 -- Account deletion: the API inserts the user's request row; from then on the API refuses the
 -- user's tokens. The cron job advances the request (storage purged → auth user deleted →
@@ -127,13 +128,41 @@ create policy profile_avatars_objects_select_own on storage.objects
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
--- Upload: own folder, exact `{user_id}/{uuid}/{ascii slug}` layout.
+-- Is `p_name` a path the API reserved for the caller's next avatar (and the reservation not
+-- yet due)? Users cannot read app.storage_cleanup_jobs, hence security definer. The old
+-- avatars queued by the trigger are due at once, so they never count as reservations.
+create or replace function app.avatar_upload_reserved(p_name text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from app.storage_cleanup_jobs j
+    where j.user_id = (select auth.uid())
+      and j.bucket_id = 'profile-avatars'
+      and j.object_path = p_name
+      and j.reason = 'avatar_replaced'
+      and j.status = 'pending'
+      and j.next_attempt_at > now()
+  );
+$$;
+
+revoke all on function app.avatar_upload_reserved(text) from public, anon;
+grant execute on function app.avatar_upload_reserved(text) to authenticated;
+
+-- Upload: own folder, exact `{user_id}/{uuid}/{ascii slug}` layout, AND a reservation for
+-- exactly this path. A direct upload that skipped the API (no reservation, so no checks and no
+-- cleanup job) is refused (US6 review). Every stored avatar therefore either becomes the
+-- profile's avatar or is deleted by its reservation's job.
 create policy profile_avatars_objects_insert_own on storage.objects
   for insert to authenticated
   with check (
     bucket_id = 'profile-avatars'
     and (storage.foldername(name))[1] = (select auth.uid())::text
     and name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+    and app.avatar_upload_reserved(name)
   );
 
 -- No update or delete policy (deviation from data-model "Storage", as for note attachments in

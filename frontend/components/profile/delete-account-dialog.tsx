@@ -3,13 +3,13 @@
 /**
  * Account deletion (T131; FR-PROFILE-06; ui-states #16; research R11). The user types DELETE
  * to enable the button; Cancel has the focus when the dialog opens, so Enter or Escape never
- * deletes. On 202 the user is signed out and sent to the login page, which confirms the
- * deletion. A request that already
- * exists (401 ACCOUNT_DELETED) gives the same outcome. Cancelling changes nothing.
+ * deletes. On 202 the app is left through `leaveDeletedAccount` (sign out, then the login page,
+ * which confirms the deletion). A request that already exists (401 ACCOUNT_DELETED) is left by
+ * `AccountDeletedGate` through the same path. Leaving never fails, so a deletion that happened
+ * is never reported as failed (US6 review). Cancelling changes nothing.
  */
 import { useMutation } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import {
@@ -23,11 +23,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { ACCOUNT_DELETED_LOGIN } from "@/components/auth/account-deleted-gate";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api/client";
 import { DELETE_PHRASE, profileApi } from "@/lib/api/profile";
+import { leaveDeletedAccount } from "@/lib/auth/leave-deleted-account";
 import { useSession } from "@/lib/session-context";
 
 function failureReason(error: unknown): string {
@@ -39,7 +39,6 @@ function failureReason(error: unknown): string {
 }
 
 export function DeleteAccountDialog() {
-  const router = useRouter();
   const { signOut } = useSession();
   const inputId = useId();
   const [open, setOpen] = useState(false);
@@ -50,17 +49,12 @@ export function DeleteAccountDialog() {
       try {
         await profileApi.requestDeletion();
       } catch (error) {
-        // Already requested (another tab or device): the outcome is the same.
+        // Already requested (another tab or device): the gate is already leaving.
         if (!(error instanceof ApiError && error.kind === "accountDeleted")) throw error;
       }
     },
-    onSuccess: async () => {
-      try {
-        await signOut();
-      } finally {
-        router.replace(ACCOUNT_DELETED_LOGIN);
-        router.refresh();
-      }
+    onSuccess: () => {
+      void leaveDeletedAccount(signOut);
     },
   });
   const pending = remove.isPending || remove.isSuccess;

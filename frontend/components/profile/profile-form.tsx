@@ -35,7 +35,9 @@ export function ProfileForm({ profile }: { profile: Profile }) {
 
   const trimmed = name.trim();
   const unchanged = trimmed === (profile.display_name ?? "");
-  const tooLong = trimmed.length > DISPLAY_NAME_MAX;
+  // Counted as the API counts: code points after NFC (an emoji is one, é typed as e + accent
+  // is one; US6 review).
+  const tooLong = [...trimmed.normalize("NFC")].length > DISPLAY_NAME_MAX;
 
   const save = useMutation({
     mutationFn: () => profileApi.updateDisplayName(trimmed === "" ? null : trimmed),

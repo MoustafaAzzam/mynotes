@@ -23,6 +23,8 @@ import {
 
 function failureReason(error: unknown): string {
   if (error instanceof ApiError) {
+    // The API's own message says which rule the file broke (type, contents, size, empty).
+    if (error.kind === "validation" && error.code !== null) return error.message;
     if (error.status === 413) return AVATAR_PRECHECK_MESSAGES.tooLarge;
     if (error.status === 415) return AVATAR_PRECHECK_MESSAGES.type;
     if (error.kind === "network") return "Check your connection, then try again.";
@@ -73,6 +75,7 @@ export function AvatarUploader({ profile }: { profile: Profile }) {
   }
 
   const url = profile.avatar_url && profile.avatar_url !== brokenUrl ? profile.avatar_url : null;
+  const broken = profile.avatar_url !== null && url === null;
 
   return (
     <div className="flex flex-wrap items-center gap-4">
@@ -87,7 +90,7 @@ export function AvatarUploader({ profile }: { profile: Profile }) {
       ) : (
         <div
           role="img"
-          aria-label="No avatar"
+          aria-label={broken ? "Avatar couldn't be loaded" : "No avatar"}
           className="flex size-20 items-center justify-center rounded-full border bg-muted text-muted-foreground"
         >
           <UserRound className="size-10" aria-hidden="true" />

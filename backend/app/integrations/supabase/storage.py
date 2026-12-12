@@ -202,13 +202,22 @@ class StorageClient:
         return found
 
     @staticmethod
-    def _list_entries(res: httpx.Response) -> list[dict[str, Any]]:
+    def _service_failure(res: httpx.Response) -> StorageError:
+        """The code for a failed list or bulk delete (`_idempotent` already handled 429/5xx)."""
+        if _error_code(res) == "NoSuchBucket":
+            return StorageError("STORAGE_NO_BUCKET")
+        if _is_auth_failure(res):
+            return StorageError("STORAGE_AUTH")
+        if str((_json_body(res) or {}).get("statusCode")) == "429":
+            return StorageError("STORAGE_RATE_LIMITED")  # Storage's HTTP 400 form
+        if res.status_code == 404:
+            return StorageError("STORAGE_UNEXPECTED_404")  # not Storage: wrong base URL
+        return StorageError("STORAGE_4XX")
+
+    @classmethod
+    def _list_entries(cls, res: httpx.Response) -> list[dict[str, Any]]:
         if not res.is_success:
-            if _error_code(res) == "NoSuchBucket":
-                raise StorageError("STORAGE_NO_BUCKET")
-            if _is_auth_failure(res):
-                raise StorageError("STORAGE_AUTH")
-            raise StorageError("STORAGE_4XX")
+            raise cls._service_failure(res)
         try:
             body = res.json()
         except ValueError:
@@ -225,13 +234,8 @@ class StorageClient:
             res = await self._idempotent(
                 "DELETE", f"/storage/v1/object/{quote(bucket, safe='')}", json={"prefixes": batch}
             )
-            if res.is_success:
-                continue
-            if _error_code(res) == "NoSuchBucket":
-                raise StorageError("STORAGE_NO_BUCKET")
-            if _is_auth_failure(res):
-                raise StorageError("STORAGE_AUTH")
-            raise StorageError("STORAGE_4XX")
+            if not res.is_success:
+                raise self._service_failure(res)
 
     async def upload_object(self, bucket: str, path: str, data: bytes, content_type: str) -> None:
         """Store a new object (user calls; never overwrites: `x-upsert: false`).

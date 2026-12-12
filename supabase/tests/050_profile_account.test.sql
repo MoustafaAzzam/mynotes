@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(41);
+select plan(43);
 
 \set user_a '\'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\''
 \set user_b '\'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\''
@@ -167,10 +167,19 @@ select set_config('storage.allow_delete_query', 'true', true);
 set local role authenticated;
 select set_config('request.jwt.claims',
   json_build_object('sub', :user_a, 'role', 'authenticated')::text, true);
-select lives_ok(
+select throws_ok(
+  format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
+         'profile-avatars',
+         :user_a || '/c1000000-0000-4000-8000-0000000000ee/direct.png', :user_a),
+  '42501', null, 'a direct upload to an unreserved path is denied (it skipped the API)');
+select throws_ok(
   format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
          'profile-avatars', :av_a1, :user_a),
-  'A can upload into its own folder');
+  '42501', null, 'an old avatar queued for deletion is not a reservation');
+select lives_ok(
+  format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
+         'profile-avatars', :av_a3, :user_a),
+  'A can upload to the path the API reserved');
 select throws_ok(
   format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
          'profile-avatars', :av_b1, :user_a),
@@ -179,9 +188,9 @@ select throws_ok(
   format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
          'profile-avatars', :user_a || '/flat.png', :user_a),
   '42501', null, 'an upload must use the {user_id}/{uuid}/{slug} layout');
-delete from storage.objects where name = :av_a1;
-update storage.objects set name = :av_a2 where name = :av_a1;
-select is((select count(*)::int from storage.objects where name = :av_a1), 1,
+delete from storage.objects where name = :av_a3;
+update storage.objects set name = :av_a2 where name = :av_a3;
+select is((select count(*)::int from storage.objects where name = :av_a3), 1,
   'not even the owner can delete or rename an avatar object directly');
 
 select set_config('request.jwt.claims',

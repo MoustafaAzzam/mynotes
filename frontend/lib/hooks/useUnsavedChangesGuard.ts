@@ -14,6 +14,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { isForcedLeave } from "@/lib/navigation/forced-leave";
 import { createGuardedRouter, type GuardedRouter } from "@/lib/navigation/guarded-router";
 
 const SENTINEL = "__mynotesUnsavedGuard";
@@ -116,7 +117,9 @@ export function useUnsavedChangesGuard(isDirty: boolean): UnsavedChangesGuard {
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current || bypassRef.current) return;
+      // A forced leave (the account is gone, US6) must not be stoppable: staying would strand
+      // the user on a page where nothing can be saved.
+      if (!dirtyRef.current || bypassRef.current || isForcedLeave()) return;
       event.preventDefault();
       // Legacy browsers need returnValue set to show the prompt.
       event.returnValue = "";

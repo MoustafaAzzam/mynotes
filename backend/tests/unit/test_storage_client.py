@@ -311,3 +311,57 @@ async def test_signing_reads_a_rate_limit_from_the_body() -> None:
         with pytest.raises(StorageError) as caught:
             await storage.create_signed_url("b", "u/a/x.pdf", 60)
     assert caught.value.code == "STORAGE_RATE_LIMITED"
+
+
+# --- listing and bulk delete (account deletion, US6) -------------------------------------------
+
+
+async def test_list_objects_walks_folders_and_pages() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content)
+        prefix, offset = body["prefix"], body["offset"]
+        if prefix == "u1/":
+            return httpx.Response(
+                200, json=[{"name": "f1", "id": None}, {"name": "f2", "id": None}]
+            )
+        if prefix == "u1/f1/":
+            return httpx.Response(200, json=[{"name": "a.png", "id": "1"}])
+        if prefix == "u1/f2/" and offset == 0:
+            return httpx.Response(200, json=[{"name": f"p{i}", "id": str(i)} for i in range(1000)])
+        return httpx.Response(200, json=[{"name": "last", "id": "x"}])
+
+    async with _client(httpx.MockTransport(handler)) as storage:
+        found = await storage.list_objects("profile-avatars", "u1/")
+    assert len(found) == 1002
+    assert "u1/f1/a.png" in found and "u1/f2/p999" in found and "u1/f2/last" in found
+
+
+@pytest.mark.parametrize(
+    ("response", "code"),
+    [
+        (httpx.Response(404, text="Not Found"), "STORAGE_UNEXPECTED_404"),
+        (
+            httpx.Response(400, json={"statusCode": "429", "error": "slow down"}),
+            "STORAGE_RATE_LIMITED",
+        ),
+        (
+            httpx.Response(400, json={"statusCode": "404", "code": "NoSuchBucket"}),
+            "STORAGE_NO_BUCKET",
+        ),
+        (httpx.Response(400, json={"statusCode": "403", "code": "AccessDenied"}), "STORAGE_AUTH"),
+        (httpx.Response(400, json={"statusCode": "400", "error": "bad"}), "STORAGE_4XX"),
+    ],
+    ids=["bare-404", "rate-limited-400", "no-bucket", "auth", "other"],
+)
+async def test_list_and_bulk_delete_failures_have_specific_codes(
+    response: httpx.Response, code: str
+) -> None:
+    async with _client(httpx.MockTransport(lambda _req: response)) as storage:
+        with pytest.raises(StorageError) as listed:
+            await storage.list_objects("profile-avatars", "u1/")
+        with pytest.raises(StorageError) as deleted:
+            await storage.delete_objects("profile-avatars", ["u1/f1/a.png"])
+    assert listed.value.code == code
+    assert deleted.value.code == code

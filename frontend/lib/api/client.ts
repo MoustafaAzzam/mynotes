@@ -204,8 +204,15 @@ export class ApiClient {
     return () => this.accountDeletedListeners.delete(listener);
   }
 
+  /** Tell the listeners; one that throws never replaces the ApiError the caller gets. */
   private reportAccountDeleted(error: ApiError): ApiError {
-    for (const listener of this.accountDeletedListeners) listener(error);
+    for (const listener of this.accountDeletedListeners) {
+      try {
+        listener(error);
+      } catch (listenerError) {
+        console.error("onAccountDeleted listener failed", listenerError);
+      }
+    }
     return error;
   }
 
