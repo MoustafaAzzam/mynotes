@@ -14,6 +14,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { isForcedLeave } from "@/lib/navigation/forced-leave";
 import { createGuardedRouter, type GuardedRouter } from "@/lib/navigation/guarded-router";
 
 const SENTINEL = "__mynotesUnsavedGuard";
@@ -28,8 +29,9 @@ export interface UnsavedChangesGuard {
   discard(): void;
   /** Guarded programmatic navigation. */
   router: GuardedRouter;
-  /** Navigate without asking (the changes are already accounted for). */
-  leave(href: string): void;
+  /** Navigate without asking (the changes are already accounted for). `replace` drops the
+   * current page from history (e.g. after it was deleted). */
+  leave(href: string, options?: { replace?: boolean }): void;
   /** Remove the Back-button sentinel (after a save). Resolves when history has settled. */
   release(): Promise<void>;
 }
@@ -115,7 +117,9 @@ export function useUnsavedChangesGuard(isDirty: boolean): UnsavedChangesGuard {
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current || bypassRef.current) return;
+      // A forced leave (the account is gone, US6) must not be stoppable: staying would strand
+      // the user on a page where nothing can be saved.
+      if (!dirtyRef.current || bypassRef.current || isForcedLeave()) return;
       event.preventDefault();
       // Legacy browsers need returnValue set to show the prompt.
       event.returnValue = "";
@@ -180,9 +184,9 @@ export function useUnsavedChangesGuard(isDirty: boolean): UnsavedChangesGuard {
   }, []);
 
   const leave = useCallback(
-    (href: string) => {
+    (href: string, options?: { replace?: boolean }) => {
       bypassRef.current = true;
-      void release().then(() => router.push(href));
+      void release().then(() => (options?.replace ? router.replace(href) : router.push(href)));
     },
     [release, router],
   );

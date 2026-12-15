@@ -28,6 +28,12 @@ def test_not_null_violation_is_a_validation_error() -> None:
     assert isinstance(db_error_to_app_error(_error("23502")), ValidationAppError)
 
 
+def test_foreign_key_violation_is_not_found() -> None:
+    from app.core.exceptions import NotFound
+
+    assert isinstance(db_error_to_app_error(_error("23503")), NotFound)
+
+
 def test_other_errors_are_not_mapped() -> None:
     assert db_error_to_app_error(_error("40001")) is None
     assert db_error_to_app_error(_error("42501")) is None

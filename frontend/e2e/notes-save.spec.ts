@@ -6,36 +6,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
-import { signIn, signUpAndVerify } from "./helpers/auth";
-import { uniqueEmail } from "./helpers/mailpit";
+import { signIn } from "./helpers/auth";
+import { badge, content, createNote, newAccount } from "./helpers/notes";
 
 const SAVE_BUDGET_MS = 2000;
-
-function badge(page: Page) {
-  return page.locator("[data-status]");
-}
-
-function content(page: Page) {
-  return page.getByRole("textbox", { name: "Note content" });
-}
-
-async function newAccount(page: Page, prefix: string, project: string): Promise<string> {
-  const email = uniqueEmail(prefix, project);
-  await signUpAndVerify(page, email);
-  return email;
-}
-
-/** Create a note through the UI; returns its id. */
-async function createNote(page: Page, title: string, body: string): Promise<string> {
-  await page.goto("/app/notes/new");
-  await page.getByPlaceholder("Title").fill(title);
-  await content(page).click();
-  await page.keyboard.type(body);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(badge(page)).toHaveText(/Saved/);
-  await expect(page).toHaveURL(/\/app\/notes\/[0-9a-f-]{36}$/);
-  return page.url().split("/").pop()!;
-}
 
 async function signedInPage(browser: Browser, email: string): Promise<Page> {
   const context = await browser.newContext();
@@ -78,7 +52,7 @@ test("US2 save: new note → Saved within 2 s → identical after reload", async
   await expect(content(page)).toContainText("نص عربي");
   await expect(badge(page)).toHaveAttribute("data-status", "clean");
 
-  await page.getByRole("link", { name: "All notes" }).click();
+  await page.getByRole("main").getByRole("link", { name: "All notes" }).click();
   await expect(page.getByRole("list", { name: "Notes" }).getByRole("link")).toHaveCount(1);
   await expect(page.getByRole("list", { name: "Notes" })).toContainText("Trip plan مرحبا");
 
@@ -111,7 +85,7 @@ test("leaving with unsaved changes asks first: Stay keeps them, Discard leaves",
   await createNote(page, "Guarded", "body");
   await page.getByPlaceholder("Title").fill("Guarded, edited");
 
-  await page.getByRole("link", { name: "All notes" }).click();
+  await page.getByRole("main").getByRole("link", { name: "All notes" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Stay" }).click();
@@ -122,7 +96,7 @@ test("leaving with unsaved changes asks first: Stay keeps them, Discard leaves",
   await dialog.getByRole("button", { name: "Stay" }).click();
   await expect(page.getByPlaceholder("Title")).toHaveValue("Guarded, edited");
 
-  await page.getByRole("link", { name: "All notes" }).click();
+  await page.getByRole("main").getByRole("link", { name: "All notes" }).click();
   await dialog.getByRole("button", { name: "Discard" }).click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole("list", { name: "Notes" })).toContainText("Guarded");
@@ -220,7 +194,7 @@ test("notes pages have no detectable accessibility violations", async ({ page },
   expect(editor.violations).toEqual([]);
 
   await page.getByPlaceholder("Title").fill("Accessible");
-  await page.getByRole("link", { name: "All notes" }).click();
+  await page.getByRole("main").getByRole("link", { name: "All notes" }).click();
   await expect(page.getByRole("list", { name: "Notes" })).toBeVisible();
   // Next.js 15 sets <title> just after a client-side navigation renders.
   await expect(page).toHaveTitle(/Notes/);

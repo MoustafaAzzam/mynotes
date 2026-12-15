@@ -140,15 +140,33 @@
     // The maximum file size allowed (e.g. "5MB", "500KB").
     "file_size_limit": "50MiB",
 
-    // Uncomment to configure local storage buckets
-    // "buckets": {
-    //   "images": {
-    //     "public": false,
-    //     "file_size_limit": "50MiB",
-    //     "allowed_mime_types": ["image/png", "image/jpeg"],
-    //     "objects_path": "./images"
-    //   }
-    // },
+    // MyNotes (T115, T127): mirrors migrations 20261202000800_storage_note_attachments.sql and
+    // 20261202001000_profile_account.sql, which create the buckets and their policies
+    // (research R9, R11). Keep them in step.
+    "buckets": {
+      "note-attachments": {
+        "public": false,
+        "file_size_limit": "10MiB",
+        "allowed_mime_types": [
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "application/pdf",
+          "text/plain",
+          "text/markdown",
+          "text/csv",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ]
+      },
+      "profile-avatars": {
+        "public": false,
+        "file_size_limit": "2MiB",
+        "allowed_mime_types": ["image/jpeg", "image/png", "image/webp"]
+      }
+    },
 
     // Allow connections via S3 compatible clients
     "s3_protocol": {

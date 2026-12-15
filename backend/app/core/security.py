@@ -61,6 +61,9 @@ class CurrentUser:
     id: uuid.UUID
     email: str | None
     claims: Mapping[str, Any] = field(repr=False)
+    # The verified bearer token itself, for calls made on the user's behalf (Storage, US5).
+    # Never logged or compared.
+    access_token: str = field(default="", repr=False, compare=False)
 
 
 DeletionLookup = Callable[[uuid.UUID], Awaitable[bool]]
@@ -73,8 +76,8 @@ async def _no_pending_deletions(_user_id: uuid.UUID) -> bool:
 class PendingDeletionCache:
     """Answers "has this user requested account deletion?" with a 60 s cache (research R4).
 
-    The lookup is supplied by the profiles module once `app.account_deletion_requests` exists
-    (US6); until then nobody is pending.
+    The app supplies the lookup (profiles module, US6: the user's row in
+    `app.account_deletion_requests`); the default, used by unit tests, finds nobody pending.
     """
 
     MAX_ENTRIES = 10_000
@@ -179,6 +182,7 @@ class TokenVerifier:
             id=user_id,
             email=email if isinstance(email, str) else None,
             claims=MappingProxyType(dict(claims)),
+            access_token=token,
         )
 
 

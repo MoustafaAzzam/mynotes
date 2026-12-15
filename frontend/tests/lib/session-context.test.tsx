@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forceLeave, resetForcedLeave } from "@/lib/navigation/forced-leave";
+import { rememberedSearch, rememberSearch } from "@/lib/notes/search-memory";
 import { SessionProvider, useSession } from "@/lib/session-context";
 
 type Listener = (event: string, session: { user: { id: string } } | null) => void;
@@ -87,6 +89,18 @@ function renderProvider() {
 }
 
 describe("SessionProvider", () => {
+  it("shows no 'session expired' while leaving a deleted account (US6 review round 2)", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    forceLeave();
+    try {
+      act(() => expire());
+      expect(screen.getByText("expired:false")).toBeInTheDocument();
+    } finally {
+      resetForcedLeave();
+    }
+  });
+
   it("re-login as the same account clears the expired flag", async () => {
     renderProvider();
     await screen.findByText("user:a");
@@ -200,10 +214,12 @@ describe("SessionProvider", () => {
   it("signing out here ends only this browser's session and drops cached data", async () => {
     const { clear } = renderProvider();
     await screen.findByText("user:a");
+    rememberSearch("private words"); // the list's search text, kept for the tab
     act(() => screen.getByText("out").click());
     await waitFor(() => expect(screen.getByText("user:none")).toBeInTheDocument());
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(clear).toHaveBeenCalled();
+    expect(rememberedSearch()).toBe(""); // the next account never sees it
     act(() => listener("SIGNED_IN", { user: { id: "b" } }));
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByText("user:b")).toBeInTheDocument();

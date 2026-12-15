@@ -1,6 +1,7 @@
 "use client";
 
-import { LogOut, UserRound } from "lucide-react";
+import { LogOut, Settings, UserRound } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -16,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/session-context";
 
-/** Header account menu with sign-out (T051; FR-AUTH-06). */
+/** Header account menu: profile and account settings (US6), and sign-out (T051; FR-AUTH-06). */
 export function AccountMenu({ email }: { email: string }) {
   const router = useRouter();
   const { signOut } = useSession();
@@ -52,6 +53,12 @@ export function AccountMenu({ email }: { email: string }) {
           Signed in
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/app/profile">
+            <Settings aria-hidden="true" />
+            Profile and account
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem
           disabled={signingOut}
           onSelect={(event) => {

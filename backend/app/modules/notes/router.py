@@ -1,5 +1,5 @@
 """Notes routes (T071): `POST/GET /notes`, `GET/PATCH /notes/{note_id}` (contracts `createNote`,
-`listNotes`, `getNote`, `saveNote`). `DELETE` arrives with US4 (T101).
+`listNotes`, `getNote`, `saveNote`); `DELETE /notes/{note_id}` (`deleteNote`, T101).
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, Query, Request, Response, status
 from app.api.deps import UserTx
 from app.core.security import LIMIT_READS, LIMIT_WRITES, CurrentUserDep, limiter
 from app.modules.notes import service
+from app.modules.notes.cursor import Order, Sort
 from app.modules.notes.schemas import Note, NoteCreate, NotePage, NoteSave
 
 router = APIRouter(prefix="/notes", tags=["notes"])
@@ -29,9 +30,16 @@ async def list_notes(
     request: Request,
     user: CurrentUserDep,
     tx: UserTx,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    tag_id: uuid.UUID | None = None,
+    sort: Sort = "updated_at",
+    order: Order = "desc",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
 ) -> NotePage:
-    return await service.list_notes(tx, user.id, limit)
+    return await service.list_notes(
+        tx, user.id, sort=sort, order=order, limit=limit, q=q, tag_id=tag_id, cursor=cursor
+    )
 
 
 @router.post(
@@ -86,3 +94,18 @@ async def save_note(
     note = await service.save_note(tx, user.id, note_id, if_match, body)
     response.headers["ETag"] = service.etag(note.version)
     return note
+
+
+@router.delete(
+    "/{note_id}",
+    operation_id="deleteNote",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses=_ERRORS | {429: {"description": "Too many"}},
+)
+@limiter.limit(LIMIT_WRITES)
+async def delete_note(
+    request: Request, note_id: uuid.UUID, user: CurrentUserDep, tx: UserTx
+) -> Response:
+    await service.delete_note(tx, user.id, note_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

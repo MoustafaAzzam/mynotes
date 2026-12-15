@@ -6,7 +6,7 @@
  * - Errors are parsed from the envelope `{"error": {code, message, details, request_id}}` into
  *   a typed `ApiError` whose `kind` drives the UI:
  *     401 → refresh the session once and retry; still 401 → `sessionExpired` (+ event)
- *     401 ACCOUNT_DELETED → `accountDeleted` (no refresh)
+ *     401 ACCOUNT_DELETED → `accountDeleted` (no refresh; `onAccountDeleted` listeners told)
  *     403/404 → `notFound`;  409 → `conflict`;  413/415/422 → `validation`;
  *     428 → `preconditionRequired`;  429 → `rateLimited` (`retryAfterSeconds`);
  *     5xx → `service`;  fetch failure → `network`;  abort → `aborted`.
@@ -109,6 +109,8 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | null | undefined>;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Upload progress from 0 to 1. Sends with XMLHttpRequest, which (unlike fetch) reports it. */
+  onUploadProgress?: (fraction: number) => void;
 }
 
 export interface ApiResponse<T> {
@@ -181,6 +183,7 @@ export class ApiClient {
   private readonly auth: AuthProvider;
   private readonly fetchImpl: typeof fetch;
   private readonly sessionExpiredListeners = new Set<Listener>();
+  private readonly accountDeletedListeners = new Set<Listener>();
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -192,6 +195,25 @@ export class ApiClient {
   onSessionExpired(listener: Listener): () => void {
     this.sessionExpiredListeners.add(listener);
     return () => this.sessionExpiredListeners.delete(listener);
+  }
+
+  /** Subscribe to "account deleted" (401 ACCOUNT_DELETED: the user requested deletion, US6).
+   * Returns an unsubscribe function. */
+  onAccountDeleted(listener: Listener): () => void {
+    this.accountDeletedListeners.add(listener);
+    return () => this.accountDeletedListeners.delete(listener);
+  }
+
+  /** Tell the listeners; one that throws never replaces the ApiError the caller gets. */
+  private reportAccountDeleted(error: ApiError): ApiError {
+    for (const listener of this.accountDeletedListeners) {
+      try {
+        listener(error);
+      } catch (listenerError) {
+        console.error("onAccountDeleted listener failed", listenerError);
+      }
+    }
+    return error;
   }
 
   get<T>(path: string, options?: RequestOptions): Promise<ApiResponse<T>> {
@@ -225,7 +247,7 @@ export class ApiClient {
 
     if (response.status === 401) {
       const error = await toApiError(response.clone());
-      if (error.kind === "accountDeleted") throw error;
+      if (error.kind === "accountDeleted") throw this.reportAccountDeleted(error);
       // Refresh exactly once, then retry once.
       token = await this.auth.refresh();
       if (token) {
@@ -245,6 +267,8 @@ export class ApiClient {
               });
         if (final.kind === "sessionExpired") {
           for (const listener of this.sessionExpiredListeners) listener(final);
+        } else {
+          this.reportAccountDeleted(final);
         }
         throw final;
       }
@@ -298,6 +322,9 @@ export class ApiClient {
       body = JSON.stringify(options.body);
     }
     try {
+      if (options.onUploadProgress && typeof XMLHttpRequest !== "undefined") {
+        return await sendWithProgress(method, url, headers, body, options);
+      }
       return await this.fetchImpl(url, {
         method,
         headers,
@@ -317,4 +344,63 @@ export class ApiClient {
       });
     }
   }
+}
+
+/** fetch() cannot report upload progress; XHR can. The answer is turned into a Response so the
+ * client handles it exactly like a fetch answer (401 refresh, error envelope, JSON). */
+function sendWithProgress(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body: BodyInit | undefined,
+  options: RequestOptions,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abortError = () => new DOMException("Request cancelled", "AbortError");
+    if (options.signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => xhr.abort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const done = () => options.signal?.removeEventListener("abort", onAbort);
+
+    xhr.open(method, url);
+    xhr.withCredentials = false;
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onUploadProgress?.(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      done();
+      const responseHeaders = new Headers();
+      for (const line of xhr
+        .getAllResponseHeaders()
+        .trim()
+        .split(/[\r\n]+/)) {
+        const at = line.indexOf(":");
+        if (at > 0) responseHeaders.append(line.slice(0, at).trim(), line.slice(at + 1).trim());
+      }
+      const nullBody = xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+      resolve(
+        new Response(nullBody ? null : xhr.responseText, {
+          status: xhr.status,
+          statusText: xhr.statusText,
+          headers: responseHeaders,
+        }),
+      );
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new TypeError("Network error"));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(abortError());
+    };
+    xhr.send((body ?? null) as XMLHttpRequestBodyInit | null); // only FormData reaches here
+  });
 }
