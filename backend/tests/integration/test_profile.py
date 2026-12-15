@@ -19,6 +19,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.testing import capture_logs
 
 from app.integrations.supabase.storage import StorageClient, StorageError
 from app.jobs.service_db import create_service_engine
@@ -283,11 +284,12 @@ async def test_put_avatar_stores_it_and_returns_a_60_second_url(
         image = await http.get(url)
     assert image.status_code == 200 and image.content == PNG
 
-    # The new object was reserved for cleanup an hour out; the worker skips it while it is the
-    # current avatar.
+    # The new object was reserved before the upload; once it is the avatar the reservation is
+    # used up (due now, so it allows no further upload). The worker then completes it without
+    # deleting the object, because it is the current avatar.
     jobs = await _avatar_jobs(owner, USER_A)
     assert set(jobs) == {row.avatar_path}
-    assert jobs[row.avatar_path] > 50 * 60
+    assert jobs[row.avatar_path] <= 0
 
     again = await api.get(PROFILE, headers=a)
     assert again.json()["avatar_url"] and _signed_lifetime(again.json()["avatar_url"]) == 60
@@ -318,7 +320,7 @@ async def test_replacing_the_avatar_queues_the_old_object(
     assert second != first and second.endswith("/new.jpg")
     jobs = await _avatar_jobs(owner, USER_A)
     assert jobs[first] <= 1  # the replaced object is due at once
-    assert jobs[second] > 50 * 60
+    assert jobs[second] <= 1  # the new avatar's reservation is used up
 
 
 @pytest.mark.parametrize(
@@ -448,3 +450,20 @@ async def test_storage_refuses_an_avatar_upload_that_skipped_the_api(
             await storage.upload_object(BUCKET, path, PNG, "image/png")
     assert raised.value.code in {"STORAGE_AUTH", "STORAGE_4XX"}
     assert await _object_names(owner, USER_A) == []
+
+
+async def test_a_missing_current_avatar_raises_an_alert(
+    api: httpx.AsyncClient, auth_headers: AuthHeaders, owner: AsyncEngine
+) -> None:
+    """US6 review round 2: a profile pointing at a deleted object is inconsistent data, so it
+    alerts (a missing object that is no longer the avatar is a normal race and does not)."""
+    gone = f"{USER_A}/{uuid.uuid4()}/gone.png"
+    async with owner.begin() as conn:
+        await conn.execute(
+            text("update app.profiles set avatar_path = :p where id = :u"), {"p": gone, "u": USER_A}
+        )
+    with capture_logs() as logs:
+        res = await api.get(PROFILE, headers=auth_headers(USER_A))
+    assert res.status_code == 200 and res.json()["avatar_url"] is None
+    (event,) = [e for e in logs if e["event"] == "avatar_sign_failed"]
+    assert event["code"] == "STORAGE_NOT_FOUND" and event["alert"] is True

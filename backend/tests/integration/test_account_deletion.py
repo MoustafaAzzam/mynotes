@@ -597,3 +597,28 @@ async def test_a_setup_failure_stops_the_run(owner: AsyncEngine, new_user: NewUs
     assert sorted(r.attempt_count for r in rows) == [0, 1]
     untouched = next(r for r in rows if r.attempt_count == 0)
     assert untouched.last_error_code is None and untouched.due_s <= 0
+
+
+async def test_a_storage_setup_failure_still_lets_auth_steps_run(
+    owner: AsyncEngine, new_user: NewUser
+) -> None:
+    """US6 review round 2: a broken bucket pauses only the storage steps; a request already
+    purged still gets its auth user deleted."""
+    first, purged = await new_user(), await new_user()
+    await _insert_request(owner, first)
+    async with owner.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into app.account_deletion_requests (user_id, status)"
+                " values (:u, 'storage_purged')"
+            ),
+            {"u": purged},
+        )
+    storage, auth = FakeStorage(), FakeAuthAdmin(owner)
+    storage.list_error = StorageError("STORAGE_NO_BUCKET")
+
+    result = await _advance(owner, storage, auth, [first, purged])
+    assert result.failed == 1
+    assert auth.calls == [purged]
+    assert (await _request(owner, purged)).status == "auth_deleted"
+    assert (await _request(owner, first)).attempt_count == 1

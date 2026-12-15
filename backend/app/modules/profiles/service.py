@@ -50,8 +50,18 @@ OpenTx = Callable[[], AbstractAsyncContextManager[AsyncConnection]]
 StorageForUser = Callable[[str], StorageClient]
 
 
+async def _still_current(open_tx: OpenTx, user: CurrentUser, path: str) -> bool:
+    """Is `path` still the profile's avatar? False when that can't be read either."""
+    try:
+        async with open_tx() as conn:
+            row = await repo.ensure_and_get(conn, user.id)
+    except Exception:  # only decides whether to alert
+        return False
+    return bool(row.avatar_path == path)
+
+
 async def _avatar_url(
-    storage_for_user: StorageForUser, user: CurrentUser, path: str | None
+    open_tx: OpenTx, storage_for_user: StorageForUser, user: CurrentUser, path: str | None
 ) -> str | None:
     """A 60 s signed URL for the caller's own avatar. On a Storage failure the profile is still
     shown, with the placeholder (null): the avatar is not worth failing the page for."""
@@ -61,18 +71,22 @@ async def _avatar_url(
         async with storage_for_user(user.access_token) as storage:
             return await storage.create_signed_url(BUCKET, path, SIGNED_URL_SECONDS)
     except StorageError as exc:
-        # Not an alert even when the object is missing: a concurrent replace and the cleanup
-        # job can remove the old object between reading the path and signing it (US6 review).
-        log.warning("avatar_sign_failed", code=exc.code)
+        # A missing object is normal when a concurrent replace and the cleanup job removed the
+        # old avatar after the path was read; it is an alert only if the profile still points
+        # at it (the data is inconsistent; US6 review).
+        missing = exc.code == "STORAGE_NOT_FOUND" and await _still_current(open_tx, user, path)
+        log.warning("avatar_sign_failed", code=exc.code, alert=missing)
         return None
 
 
-async def _to_schema(storage_for_user: StorageForUser, user: CurrentUser, row: Row[Any]) -> Profile:
+async def _to_schema(
+    open_tx: OpenTx, storage_for_user: StorageForUser, user: CurrentUser, row: Row[Any]
+) -> Profile:
     return Profile(
         id=row.id,
         email=user.email or "",
         display_name=row.display_name,
-        avatar_url=await _avatar_url(storage_for_user, user, row.avatar_path),
+        avatar_url=await _avatar_url(open_tx, storage_for_user, user, row.avatar_path),
         created_at=row.created_at,
     )
 
@@ -82,7 +96,7 @@ async def get_profile(
 ) -> Profile:
     async with open_tx() as conn:
         row = await repo.ensure_and_get(conn, user.id)
-    return await _to_schema(storage_for_user, user, row)
+    return await _to_schema(open_tx, storage_for_user, user, row)
 
 
 async def update_display_name(
@@ -90,7 +104,7 @@ async def update_display_name(
 ) -> Profile:
     async with open_tx() as conn:
         row = await repo.set_display_name(conn, user.id, name)
-    return await _to_schema(storage_for_user, user, row)
+    return await _to_schema(open_tx, storage_for_user, user, row)
 
 
 async def put_avatar(
@@ -116,7 +130,7 @@ async def put_avatar(
 
     async with open_tx() as conn:
         row = await repo.set_avatar_path(conn, user.id, path)
-    return await _to_schema(storage_for_user, user, row)
+    return await _to_schema(open_tx, storage_for_user, user, row)
 
 
 async def remove_avatar(
@@ -124,7 +138,7 @@ async def remove_avatar(
 ) -> Profile:
     async with open_tx() as conn:
         row = await repo.set_avatar_path(conn, user.id, None)
-    return await _to_schema(storage_for_user, user, row)
+    return await _to_schema(open_tx, storage_for_user, user, row)
 
 
 async def request_deletion(conn: AsyncConnection, user_id: uuid.UUID) -> datetime:

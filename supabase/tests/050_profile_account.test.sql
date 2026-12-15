@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(43);
+select plan(46);
 
 \set user_a '\'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\''
 \set user_b '\'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\''
@@ -151,6 +151,8 @@ select ok(
   (select next_attempt_at > now() + interval '50 minutes'
    from avatar_jobs where object_path = :av_a3),
   'the reserved object is queued, due in about an hour');
+select is((select reason from avatar_jobs where object_path = :av_a3), 'avatar_reserved',
+  'a reservation has its own reason, distinct from replaced avatars');
 
 -- ---------- bucket profile-avatars -----------------------------------------------------------
 select is((select public from storage.buckets where id = 'profile-avatars'), false,
@@ -164,6 +166,10 @@ select is(
   'the avatar bucket accepts JPEG, PNG and WebP only');
 
 select set_config('storage.allow_delete_query', 'true', true);
+-- The old avatar's deletion failed once and backs off into the future (round 2 review).
+update app.storage_cleanup_jobs
+   set attempt_count = 1, next_attempt_at = now() + interval '1 hour'
+ where object_path = :av_a1;
 set local role authenticated;
 select set_config('request.jwt.claims',
   json_build_object('sub', :user_a, 'role', 'authenticated')::text, true);
@@ -175,7 +181,7 @@ select throws_ok(
 select throws_ok(
   format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
          'profile-avatars', :av_a1, :user_a),
-  '42501', null, 'an old avatar queued for deletion is not a reservation');
+  '42501', null, 'an old avatar queued for deletion is not a reservation, even in backoff');
 select lives_ok(
   format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
          'profile-avatars', :av_a3, :user_a),
@@ -192,6 +198,24 @@ delete from storage.objects where name = :av_a3;
 update storage.objects set name = :av_a2 where name = :av_a3;
 select is((select count(*)::int from storage.objects where name = :av_a3), 1,
   'not even the owner can delete or rename an avatar object directly');
+
+-- A reservation is single-use: once its path is the avatar, it no longer allows uploads, even
+-- after that avatar is replaced and its object deleted (round 2 review).
+reset role;
+update app.profiles set avatar_path = :av_a3 where id = :user_a;
+select ok(
+  (select next_attempt_at <= now() from avatar_jobs
+   where object_path = :av_a3 and reason = 'avatar_reserved'),
+  'once the reserved path is the avatar, its reservation is used up (due now)');
+update app.profiles set avatar_path = null where id = :user_a;
+delete from storage.objects where name = :av_a3;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  json_build_object('sub', :user_a, 'role', 'authenticated')::text, true);
+select throws_ok(
+  format('insert into storage.objects (bucket_id, name, owner_id) values (%L, %L, %L)',
+         'profile-avatars', :av_a3, :user_a),
+  '42501', null, 'a used reservation never allows another upload to its path');
 
 select set_config('request.jwt.claims',
   json_build_object('sub', :user_b, 'role', 'authenticated')::text, true);

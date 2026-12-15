@@ -80,7 +80,7 @@ async def test_a_failing_step_raises_an_alert(
     assert failed and failed[0].get("alert") is True
 
 
-@pytest.mark.parametrize("minutes", ["0", "5", "60"])
+@pytest.mark.parametrize("minutes", ["0", "5", "60", "64"])
 def test_a_final_sweep_shorter_than_the_token_lifetime_is_rejected(
     job_env: None, monkeypatch: pytest.MonkeyPatch, minutes: str
 ) -> None:

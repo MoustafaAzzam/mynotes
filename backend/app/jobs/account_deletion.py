@@ -48,8 +48,9 @@ DEFAULT_BATCH = 20
 # Access tokens live 1 h (Supabase default); 5 min of margin for clock skew and the API leeway.
 DEFAULT_FINAL_SWEEP_DELAY = timedelta(minutes=65)
 # Failures about the setup, not one request (wrong key, missing bucket, wrong base URL): every
-# request would fail the same way, so the run stops at the first one and the others keep their
-# attempts and backoff (as the cleanup drain, US4 review round 7; US6 review).
+# request needing that service would fail the same way, so after the first one those requests
+# wait, keeping their attempts and backoff, while steps needing the other service still run
+# (as the cleanup drain, US4 review round 7; US6 review rounds 1 and 2).
 SETUP_FAILURES = frozenset(
     {
         "STORAGE_AUTH",
@@ -60,6 +61,15 @@ SETUP_FAILURES = frozenset(
     }
 )
 ALERT_AT_ONCE = SETUP_FAILURES | {"UNSAFE_PATH", "STORAGE_LIST_TOO_DEEP"}
+
+# Which service each step needs. After a setup failure only the steps that need the broken
+# service wait; the others still run (US6 review round 2).
+_STEP_SERVICE = {"requested": "storage", "storage_purged": "auth", "auth_deleted": "storage"}
+
+
+def _service_of(code: str) -> str:
+    return "auth" if code.startswith("AUTH_") else "storage"
+
 
 _LOCK = text(
     "select pg_try_advisory_xact_lock(hashtextextended('app.jobs:advance_account_deletions', 0))"
@@ -192,13 +202,16 @@ async def _process(
     auth: UserDeleter,
     request: Row[Any],
     final_sweep_delay: timedelta,
+    broken: Collection[str] = frozenset(),
 ) -> str:
-    """Advance one request as far as it may go now: 'completed', 'waiting', or the failure
-    code."""
+    """Advance one request as far as it may go now: 'completed', 'waiting', the failure code,
+    or 'skipped' (its first step needs a service in `broken`; nothing was tried)."""
     user_id: uuid.UUID = request.user_id
     current: str = request.status
     attempts = request.attempt_count + 1
     while current != "completed":
+        if _STEP_SERVICE[current] in broken:
+            return "skipped" if current == request.status else "waiting"
         try:
             if current == "requested":
                 metadata: dict[str, Any] = {"objects_deleted": await _purge(storage, user_id)}
@@ -250,18 +263,23 @@ async def advance_account_deletions(
         result.ran = True
         async with engine.begin() as conn:
             requests = (await conn.execute(query, {"limit": batch_size, **params})).all()
+        broken: set[str] = set()
         for request in requests:
             # As in the cleanup drain: fails (and stops the run) if the lock's connection ended.
             await lock_conn.execute(_KEEPALIVE)
+            outcome = await _process(engine, storage, auth, request, final_sweep_delay, broken)
+            if outcome == "skipped":
+                continue
             result.processed += 1
-            outcome = await _process(engine, storage, auth, request, final_sweep_delay)
             if outcome == "completed":
                 result.completed += 1
             elif outcome != "waiting":
                 result.failed += 1
                 if outcome in SETUP_FAILURES:
-                    log.warning("account_deletion_run_stopped", code=outcome)
-                    break
+                    broken.add(_service_of(outcome))
+                    log.warning("account_deletion_service_broken", code=outcome)
+                    if broken >= {"storage", "auth"}:
+                        break
     log.info(
         "account_deletion_run",
         processed=result.processed,

@@ -7,7 +7,7 @@ constitution (Art. IV.6, IV.12), FR-PROFILE-01..06 and research R11.
 ## Round 1: 5 important, 10 nits; 14 fixed, 1 no change
 
 The migration `20261202001000` had not been pushed anywhere, so it was changed in place and the
-local database reset.
+local database reset. (Round 2 moved that change into a new migration.)
 
 ### Backend and database
 
@@ -41,3 +41,23 @@ the claim is only that they pass with the fixes.
 `test_account_deletion.py` 52 passed; Vitest 19 files, 284 passed; typecheck, lint, Prettier
 clean; Playwright profile, notes-save and delete specs in desktop-light and mobile-dark: 20
 passed.
+
+## Round 2 (backend and database): 2 important, 4 nits; all fixed
+
+Review of the round 1 fixes (`63cfc05..c1e007e -- backend/ supabase/`). The first attempt over
+the whole diff stalled (low memory), so it ran in two parts.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 16 | important | A reservation still counted after its path became the avatar (until due, ~1 h). After that avatar was replaced and its object deleted, a direct upload to the same path passed the policy again | Reservations are single-use: when a path becomes the avatar, the trigger makes its reservation due at once, which ends it. The worker then completes it without deleting the current avatar | pgTAP: "once the reserved path is the avatar, its reservation is used up", "a used reservation never allows another upload to its path"; `test_put_avatar_stores_it…` and `test_replacing_the_avatar…` updated |
+| 17 | important | An old avatar's deletion job in backoff (future `next_attempt_at`, reason `avatar_replaced`) counted as a reservation | Reservations get their own reason, `avatar_reserved` (data-model updated), and count only while untried (`attempt_count = 0`) | pgTAP: "a reservation has its own reason", "an old avatar queued for deletion is not a reservation, even in backoff" |
+| 18 | nit | The policy change edited an already-committed migration, so a database migrated at 63cfc05 would keep the old policy | `20261202001000` restored to its 63cfc05 content; the reason, functions and policy live in the new `20261202001100_avatar_reservations.sql` | pgTAP suite after `db reset` |
+| 19 | nit | Round 1 dropped the alert for a missing current avatar entirely | On `STORAGE_NOT_FOUND` the path is re-read; it alerts if the profile still points at it | `test_a_missing_current_avatar_raises_an_alert` |
+| 20 | nit | The 61-minute minimum left 1 min of margin, against the 5 min the code says it needs | Minimum 65; the setting and `.env.example` say it follows `jwt_expiry` | `…shorter_than_the_token_lifetime…[64]` |
+| 21 | nit | One storage setup failure also paused auth-only steps (and the reverse) | After a setup failure only steps needing that service wait (no attempt spent); the run stops when both are broken | `test_a_storage_setup_failure_still_lets_auth_steps_run`; `test_a_setup_failure_stops_the_run` still passes |
+
+Each new test was run before its fix: the 4 new pgTAP checks failed against the round 1
+database, and the 3 new backend tests failed against the round 1 code.
+
+**Verification**: pgTAP 7 files PASS (050: 46 checks); backend unit 298 passed; `test_profile.py`,
+`test_account_deletion.py`, `test_cleanup_worker.py` 72 passed; ruff and mypy clean.

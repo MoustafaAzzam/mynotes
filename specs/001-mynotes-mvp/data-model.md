@@ -137,7 +137,7 @@ use both `using` and `with check` on `user_id = auth.uid()`.
 | user_id | uuid not null | owner of the object; **no FK** (must survive account deletion) |
 | bucket_id | text not null | `note-attachments` or `profile-avatars` |
 | object_path | text not null | exact path recorded at enqueue time |
-| reason | text not null | `attachment_deleted`, `avatar_replaced`, `account_deleted` |
+| reason | text not null | `attachment_deleted`, `avatar_replaced`, `avatar_reserved` (a new avatar's path, queued before upload; also its upload permit while untried and not yet due), `account_deleted` |
 | status | text not null | `check (status in ('pending','completed'))`, default `pending` |
 | attempt_count | integer not null | default 0 |
 | next_attempt_at | timestamptz not null | default now() |

@@ -29,9 +29,10 @@ class JobSettings(BaseSettings):
     supabase_secret_key: SecretStr
     cleanup_batch_size: int = Field(default=100, gt=0, le=1000)
     # The account-deletion final sweep waits this long after the auth user is deleted: the
-    # access-token lifetime (1 h by default) plus a margin (research R11, T130). Less than the
-    # token lifetime would let a late upload outlive the sweep, so it is refused (US6 review).
-    account_final_sweep_delay_minutes: int = Field(default=65, ge=61, le=24 * 60)
+    # access-token lifetime (`jwt_expiry`, 1 h in supabase/config.jsonc) plus 5 min for clock
+    # skew and leeway (research R11, T130). Shorter would let a late upload outlive the sweep,
+    # so it is refused (US6 review). Raise it together with `jwt_expiry`.
+    account_final_sweep_delay_minutes: int = Field(default=65, ge=65, le=24 * 60)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("supabase_secret_key")
