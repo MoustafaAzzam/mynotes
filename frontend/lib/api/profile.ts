@@ -27,6 +27,10 @@ export const AVATAR_PRECHECK_MESSAGES = {
   empty: "The file is empty.",
 } as const;
 
+/** The API refused the file (415) after the precheck passed: its type or its contents. */
+export const AVATAR_REFUSED_MESSAGE =
+  "Choose a JPEG, PNG or WebP image whose contents match its file type.";
+
 /** A reason the image can't be uploaded, or null when it may be sent. */
 export function precheckAvatar(file: File): string | null {
   const dot = file.name.lastIndexOf(".");
@@ -71,3 +75,13 @@ export const profileApi = {
     return res.data;
   },
 };
+
+// Python's `str.isspace()` set, which `str.strip()` removes; JS `trim()` differs (it keeps
+// U+001C–U+001F and U+0085, and removes U+FEFF).
+const PY_SPACE = "\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
+const PY_STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g");
+
+/** Trim as the API does (Python `str.strip()`). */
+export function stripLikePython(value: string): string {
+  return value.replace(PY_STRIP, "");
+}

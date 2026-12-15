@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { forceLeave, resetForcedLeave } from "@/lib/navigation/forced-leave";
 import { rememberedSearch, rememberSearch } from "@/lib/notes/search-memory";
 import { SessionProvider, useSession } from "@/lib/session-context";
 
@@ -88,6 +89,18 @@ function renderProvider() {
 }
 
 describe("SessionProvider", () => {
+  it("shows no 'session expired' while leaving a deleted account (US6 review round 2)", async () => {
+    renderProvider();
+    await screen.findByText("user:a");
+    forceLeave();
+    try {
+      act(() => expire());
+      expect(screen.getByText("expired:false")).toBeInTheDocument();
+    } finally {
+      resetForcedLeave();
+    }
+  });
+
   it("re-login as the same account clears the expired flag", async () => {
     renderProvider();
     await screen.findByText("user:a");

@@ -13,17 +13,24 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { profileApi, profileKeys } from "@/lib/api/profile";
 
+/** A signed avatar URL lives 60 s; an older copy is not shown (10 s margin). */
+const AVATAR_URL_FRESH_MS = 50_000;
+
 export function ProfileScreen() {
   const query = useQuery({
     queryKey: profileKeys.all,
     queryFn: ({ signal }) => profileApi.get(signal),
-    // The avatar URL lives 60 s: fetch a fresh one whenever the page opens, and don't keep an
-    // old copy around longer than the URL lives (US6 review).
+    // The avatar URL lives 60 s: fetch a fresh one whenever the page opens.
     refetchOnMount: "always",
-    gcTime: 50_000,
     refetchOnWindowFocus: false,
   });
-  const profile = query.data;
+  // A cached profile whose avatar URL may have expired waits for the refetch (shown as loading)
+  // instead of rendering a broken image (US6 review round 2).
+  const expired =
+    query.data?.avatar_url != null &&
+    query.isFetching &&
+    Date.now() - query.dataUpdatedAt > AVATAR_URL_FRESH_MS;
+  const profile = expired ? undefined : query.data;
 
   return (
     <main className="mx-auto grid w-full max-w-2xl gap-8 p-4 md:p-8">

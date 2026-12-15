@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProfileScreen } from "@/components/profile/profile-screen";
 import { ApiError } from "@/lib/api/client";
-import type { Profile } from "@/lib/api/profile";
+import { type Profile, profileKeys } from "@/lib/api/profile";
 import { resetLeaveDeletedAccount } from "@/lib/auth/leave-deleted-account";
 import { resetForcedLeave } from "@/lib/navigation/forced-leave";
 
@@ -155,6 +155,17 @@ describe("display name", () => {
     expect(api.updateDisplayName).toHaveBeenCalledOnce();
   });
 
+  it("trims as the API does: normalize first, Python's whitespace (round 2)", async () => {
+    await renderScreen();
+    const input = screen.getByLabelText("Display name");
+    // U+001F is whitespace to Python (stripped) but not to JS trim().
+    fireEvent.change(input, { target: { value: "" + "a".repeat(80) } });
+    expect(input).not.toHaveAttribute("aria-invalid");
+    // U+FEFF is not whitespace to Python: 81 characters, too long.
+    fireEvent.change(input, { target: { value: "﻿" + "a".repeat(80) } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+  });
+
   it("shows the server's validation message", async () => {
     await renderScreen();
     await userEvent.type(screen.getByLabelText("Display name"), "!");
@@ -201,8 +212,19 @@ describe("avatar", () => {
     expect(screen.getByRole("img", { name: "No avatar" })).toBeInTheDocument();
   });
 
-  it("shows the server's own reason when it gives one", async () => {
+  it("uses image wording for refusals, not the API's generic text (round 2)", async () => {
     await renderScreen();
+    api.putAvatar.mockRejectedValue(
+      new ApiError({
+        kind: "validation",
+        status: 413,
+        code: "PAYLOAD_TOO_LARGE",
+        message: "The request is too large.",
+      }),
+    );
+    await choose(image("me.png"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The image is larger than 2 MB.");
+
     api.putAvatar.mockRejectedValue(
       new ApiError({
         kind: "validation",
@@ -212,9 +234,29 @@ describe("avatar", () => {
       }),
     );
     await choose(image("me.png"));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The file's contents don't match its type.",
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Choose a JPEG, PNG or WebP image whose contents match its file type.",
+      ),
     );
+  });
+
+  it("never shows a cached avatar URL that may have expired; waits for a fresh one", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(profileKeys.all, profile({ avatar_url: SIGNED + "&old" }), {
+      updatedAt: Date.now() - 55_000,
+    });
+    let resolve: (p: Profile) => void = () => undefined;
+    api.get.mockReturnValue(new Promise<Profile>((r) => (resolve = r)));
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileScreen />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText("Loading profile")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Your avatar" })).not.toBeInTheDocument();
+    resolve(profile({ avatar_url: SIGNED }));
+    expect(await screen.findByRole("img", { name: "Your avatar" })).toHaveAttribute("src", SIGNED);
   });
 
   it("says so when the avatar can't be loaded (not 'No avatar')", async () => {

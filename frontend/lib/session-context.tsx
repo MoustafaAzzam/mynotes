@@ -15,6 +15,7 @@ import {
 
 import { getApiClient } from "@/lib/api";
 import { safeNext } from "@/lib/auth/redirect";
+import { isForcedLeave } from "@/lib/navigation/forced-leave";
 import { rememberSearch } from "@/lib/notes/search-memory";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -127,7 +128,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (track(session?.user ?? null) && session) setSessionExpired(false);
       },
     );
-    const unsubscribeExpired = getApiClient().onSessionExpired(() => setSessionExpired(true));
+    // Not while leaving a deleted account: queries fail without a session for a moment before
+    // the login page loads (US6 review round 2).
+    const unsubscribeExpired = getApiClient().onSessionExpired(() => {
+      if (!isForcedLeave()) setSessionExpired(true);
+    });
 
     // A sign-in finished on the server (`/auth/callback`: Google, email link) in another tab
     // changes the shared cookies without telling this tab. Check whenever the user comes back,

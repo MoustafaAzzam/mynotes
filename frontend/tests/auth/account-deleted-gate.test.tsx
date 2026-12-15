@@ -14,6 +14,7 @@ import {
   ACCOUNT_DELETED_LOGIN,
   leaveDeletedAccount,
   resetLeaveDeletedAccount,
+  SIGN_OUT_TIMEOUT_MS,
 } from "@/lib/auth/leave-deleted-account";
 import { useUnsavedChangesGuard } from "@/lib/hooks/useUnsavedChangesGuard";
 import { isForcedLeave, resetForcedLeave } from "@/lib/navigation/forced-leave";
@@ -80,6 +81,22 @@ describe("leaveDeletedAccount", () => {
     expect(document.cookie).not.toContain("sb-local-auth-token");
     expect(document.cookie).toContain("theme=dark");
     expect(replace).toHaveBeenCalledWith(ACCOUNT_DELETED_LOGIN);
+  });
+
+  it("leaves anyway when signing out hangs (round 2)", async () => {
+    vi.useFakeTimers();
+    try {
+      setCookie("sb-local-auth-token.0=abc; path=/");
+      session.signOut.mockReturnValue(new Promise(() => undefined));
+      const done = leaveDeletedAccount(session.signOut);
+      expect(replace).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+      await done;
+      expect(document.cookie).not.toContain("sb-local-auth-token");
+      expect(replace).toHaveBeenCalledWith(ACCOUNT_DELETED_LOGIN);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the unsaved-changes guard no longer asks once the page is leaving", async () => {

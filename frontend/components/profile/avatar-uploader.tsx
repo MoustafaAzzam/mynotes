@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api/client";
 import {
   AVATAR_ACCEPT,
   AVATAR_PRECHECK_MESSAGES,
+  AVATAR_REFUSED_MESSAGE,
   type Profile,
   precheckAvatar,
   profileApi,
@@ -23,10 +24,11 @@ import {
 
 function failureReason(error: unknown): string {
   if (error instanceof ApiError) {
-    // The API's own message says which rule the file broke (type, contents, size, empty).
-    if (error.kind === "validation" && error.code !== null) return error.message;
+    // The precheck already caught the wrong extension, size and empty files, so a 415 here is
+    // about the type or the contents. Image-specific wording, not the API's generic text (US6
+    // review round 2).
     if (error.status === 413) return AVATAR_PRECHECK_MESSAGES.tooLarge;
-    if (error.status === 415) return AVATAR_PRECHECK_MESSAGES.type;
+    if (error.status === 415) return AVATAR_REFUSED_MESSAGE;
     if (error.kind === "network") return "Check your connection, then try again.";
     if (error.kind === "rateLimited") return "Too many requests, try again shortly.";
   }

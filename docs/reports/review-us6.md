@@ -61,3 +61,22 @@ database, and the 3 new backend tests failed against the round 1 code.
 
 **Verification**: pgTAP 7 files PASS (050: 46 checks); backend unit 298 passed; `test_profile.py`,
 `test_account_deletion.py`, `test_cleanup_worker.py` 72 passed; ruff and mypy clean.
+
+## Round 2 (frontend): 1 important, 2 nits, 2 pre-existing; all fixed
+
+Review of the round 1 frontend fixes (`63cfc05..c1e007e -- frontend/`). The reviewer also
+checked that a failed sign-out leaves no session behind: `@supabase/auth-js` 2.120.0 removes the
+local session before calling the server, so the cookie fallback from finding 9 is a backstop only.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 22 | important | Round 1's "show the API's message" caught every 413/415/422, so users saw generic text ("The request is too large.") instead of image wording | Back to image wording: 413 → size message; 415 → "Choose a JPEG, PNG or WebP image whose contents match its file type." (the precheck already handles extension, size and empty files) | "uses image wording for refusals, not the API's generic text" |
+| 23 | nit | `gcTime: 50_000` counts from leaving the page, not from the fetch, so an expired URL could still render | A cached profile whose URL is over 50 s old shows the loading state until the refetch returns; `gcTime` removed | "never shows a cached avatar URL that may have expired" |
+| 24 | nit | The length check trimmed with JS `trim()` before NFC; Python strips a different whitespace set after NFC | NFC first, then `stripLikePython` (Python's `isspace` set) | "trims as the API does" |
+| 25 | pre-existing | Leaving waited on `signOut()` without a limit; a stalled request kept the user on a dead page | Sign-out waits at most 3 s, then the cookies are cleared and the page leaves | "leaves anyway when signing out hangs" |
+| 26 | pre-existing | A "session expired" dialog could flash while queries failed between sign-out and the redirect | `onSessionExpired` is ignored once the page is leaving | session-context: "shows no 'session expired' while leaving a deleted account" |
+
+Each new test failed against the round 1 code before its fix.
+
+**Verification**: Vitest 19 files, 288 passed; typecheck, lint, Prettier clean; Playwright
+profile spec in desktop-light and mobile-dark: 4 passed.

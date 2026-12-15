@@ -13,7 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api/client";
-import { DISPLAY_NAME_MAX, type Profile, profileApi, profileKeys } from "@/lib/api/profile";
+import {
+  DISPLAY_NAME_MAX,
+  type Profile,
+  profileApi,
+  profileKeys,
+  stripLikePython,
+} from "@/lib/api/profile";
 
 function failureReason(error: unknown): string {
   if (error instanceof ApiError) {
@@ -33,11 +39,11 @@ export function ProfileForm({ profile }: { profile: Profile }) {
   const [name, setName] = useState(profile.display_name ?? "");
   const [error, setError] = useState<string | null>(null);
 
-  const trimmed = name.trim();
+  // Normalized, trimmed and counted as the API does (NFC, then Python's whitespace strip, then
+  // code points: an emoji is one, é typed as e + accent is one; US6 review rounds 1 and 2).
+  const trimmed = stripLikePython(name.normalize("NFC"));
   const unchanged = trimmed === (profile.display_name ?? "");
-  // Counted as the API counts: code points after NFC (an emoji is one, é typed as e + accent
-  // is one; US6 review).
-  const tooLong = [...trimmed.normalize("NFC")].length > DISPLAY_NAME_MAX;
+  const tooLong = [...trimmed].length > DISPLAY_NAME_MAX;
 
   const save = useMutation({
     mutationFn: () => profileApi.updateDisplayName(trimmed === "" ? null : trimmed),
