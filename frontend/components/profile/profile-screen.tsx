@@ -24,18 +24,21 @@ export function ProfileScreen() {
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
-  // A cached profile whose avatar URL may have expired waits for the refetch (shown as loading)
-  // instead of rendering a broken image (US6 review round 2).
-  const expired =
+  // Opening the page on a cached profile whose avatar URL may have expired: wait for the mount
+  // refetch (shown as loading) instead of rendering a broken image (US6 review round 2). Only
+  // before this mount's first fetch, while nothing on the page can hold input yet: later
+  // refetches never unmount the forms or the dialog (round 3).
+  const staleOnOpen =
     query.data?.avatar_url != null &&
     query.isFetching &&
+    !query.isFetchedAfterMount &&
     Date.now() - query.dataUpdatedAt > AVATAR_URL_FRESH_MS;
-  const profile = expired ? undefined : query.data;
+  const profile = staleOnOpen ? undefined : query.data;
 
   return (
     <main className="mx-auto grid w-full max-w-2xl gap-8 p-4 md:p-8">
       <h1 className="text-2xl font-semibold tracking-tight">Profile</h1>
-      {!profile && query.isError ? (
+      {!query.data && query.isError ? (
         <div role="alert" className="grid justify-items-start gap-2">
           <p className="font-medium">Can&apos;t load your profile</p>
           <p className="text-sm text-muted-foreground">Check your connection, then try again.</p>

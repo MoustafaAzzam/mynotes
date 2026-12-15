@@ -37,6 +37,7 @@ _REQUESTED_AT = text("select requested_at from app.account_deletion_requests whe
 _DELETION_REQUESTED = text(
     "select exists (select 1 from app.account_deletion_requests where user_id = :id)"
 )
+_AVATAR_PATH = text("select avatar_path from app.profiles where id = :id")
 _AUDIT = text(
     "insert into app.audit_events (actor, action, subject_user_id, metadata)"
     " values (:actor, :action, :id, cast(:metadata as jsonb))"
@@ -46,6 +47,11 @@ _AUDIT = text(
 async def ensure_and_get(conn: AsyncConnection, user_id: uuid.UUID) -> Row[Any]:
     await conn.execute(_ENSURE, {"id": user_id})
     return (await conn.execute(_GET, {"id": user_id})).one()
+
+
+async def avatar_path(conn: AsyncConnection, user_id: uuid.UUID) -> str | None:
+    """Read only: the current avatar path (None without a profile row)."""
+    return (await conn.execute(_AVATAR_PATH, {"id": user_id})).scalar_one_or_none()
 
 
 async def set_display_name(conn: AsyncConnection, user_id: uuid.UUID, name: str | None) -> Row[Any]:

@@ -592,7 +592,7 @@ async def test_a_setup_failure_stops_the_run(owner: AsyncEngine, new_user: NewUs
     storage.list_error = StorageError("STORAGE_AUTH")
 
     result = await _advance(owner, storage, auth, [first, second])
-    assert result.processed == 1 and result.failed == 1
+    assert result.processed == 1 and result.failed == 1 and result.skipped == 1
     rows = [await _request(owner, u) for u in (first, second)]
     assert sorted(r.attempt_count for r in rows) == [0, 1]
     untouched = next(r for r in rows if r.attempt_count == 0)

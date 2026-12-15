@@ -80,3 +80,24 @@ Each new test failed against the round 1 code before its fix.
 
 **Verification**: Vitest 19 files, 288 passed; typecheck, lint, Prettier clean; Playwright
 profile spec in desktop-light and mobile-dark: 4 passed.
+
+## Round 3: 1 important, 3 nits, 1 pre-existing; 4 fixed, 1 no change
+
+Review of the round 2 fixes (`c1e007e..c0498c8`, whole diff). The reviewer found no bugs in the
+reservation migration and trigger, the per-service pause, the 65-minute minimum, the Python-style
+trim or the sign-out timeout.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 27 | important | The stale-URL guard hid the whole page during any refetch once the data was over 50 s old, unmounting the name form (typed text lost), the uploader (mid-upload) and the delete dialog | Only before this mount's first fetch (`!isFetchedAfterMount`), when nothing on the page holds input yet; later refetches never unmount anything | "a later refetch never replaces the page, so typed input survives" (failed before the fix) |
+| 28 | nit | The error box keyed on the masked `profile`, so it could flash during a refetch after an earlier failure | The error box checks `query.data` | — |
+| 29 | nit | The alert check re-read the path with `ensure_and_get`, which inserts | Read-only `repo.avatar_path` | `test_a_missing_current_avatar_raises_an_alert` |
+| 30 | nit | Requests paused by a broken service left no trace in the run's numbers | `AdvanceResult.skipped`, logged in `account_deletion_run` | `test_a_setup_failure_stops_the_run` (`skipped == 1`) |
+| 31 | pre-existing | A profile pointing at a deleted object alerts on every load and never repairs itself | **No change**: that state means a bug or an out-of-band delete, which should be looked into, not silently cleared. Collapsing repeated alerts is the log pipeline's job | — |
+
+If the page opens on a stale cached profile and the refetch fails, the old URL still renders and
+the image shows "Avatar couldn't be loaded". That case is accepted: the label is accurate and the
+rest of the page works.
+
+**Verification**: backend unit 298 passed; `test_profile.py` + `test_account_deletion.py` 54
+passed; ruff and mypy clean; Vitest 19 files, 289 passed; typecheck and lint clean.

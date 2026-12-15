@@ -54,10 +54,10 @@ async def _still_current(open_tx: OpenTx, user: CurrentUser, path: str) -> bool:
     """Is `path` still the profile's avatar? False when that can't be read either."""
     try:
         async with open_tx() as conn:
-            row = await repo.ensure_and_get(conn, user.id)
+            current = await repo.avatar_path(conn, user.id)
     except Exception:  # only decides whether to alert
         return False
-    return bool(row.avatar_path == path)
+    return current == path
 
 
 async def _avatar_url(

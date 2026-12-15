@@ -135,6 +135,7 @@ class AdvanceResult:
     processed: int = 0  # requests worked on
     completed: int = 0
     failed: int = 0
+    skipped: int = 0  # waiting because a service they need is broken (nothing tried)
 
 
 async def _purge(storage: AccountStorage, user_id: uuid.UUID) -> int:
@@ -269,6 +270,7 @@ async def advance_account_deletions(
             await lock_conn.execute(_KEEPALIVE)
             outcome = await _process(engine, storage, auth, request, final_sweep_delay, broken)
             if outcome == "skipped":
+                result.skipped += 1
                 continue
             result.processed += 1
             if outcome == "completed":
@@ -285,6 +287,7 @@ async def advance_account_deletions(
         processed=result.processed,
         completed=result.completed,
         failed=result.failed,
+        skipped=result.skipped,
         duration_ms=round((time.monotonic() - started) * 1000, 1),
     )
     return result

@@ -259,6 +259,30 @@ describe("avatar", () => {
     expect(await screen.findByRole("img", { name: "Your avatar" })).toHaveAttribute("src", SIGNED);
   });
 
+  it("a later refetch never replaces the page, so typed input survives (round 3)", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    api.get.mockResolvedValue(profile({ avatar_url: SIGNED }));
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileScreen />
+      </QueryClientProvider>,
+    );
+    const input = await screen.findByLabelText("Display name");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Typed");
+    const later = Date.now() + 60_000;
+    const now = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      api.get.mockReturnValue(new Promise<Profile>(() => undefined));
+      void client.refetchQueries({ queryKey: profileKeys.all });
+      await waitFor(() => expect(client.isFetching()).toBe(1));
+      expect(screen.queryByLabelText("Loading profile")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Display name")).toHaveValue("Typed");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("says so when the avatar can't be loaded (not 'No avatar')", async () => {
     await renderScreen(profile({ avatar_url: SIGNED }));
     fireEvent.error(screen.getByRole("img", { name: "Your avatar" }));
