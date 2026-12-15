@@ -101,3 +101,21 @@ rest of the page works.
 
 **Verification**: backend unit 298 passed; `test_profile.py` + `test_account_deletion.py` 54
 passed; ruff and mypy clean; Vitest 19 files, 289 passed; typecheck and lint clean.
+
+## Round 4: 0 important, 1 nit, 2 pre-existing; all fixed. Gate closed
+
+Review of the round 3 fixes (`c0498c8..0587812`). No important findings, so the T132 gate closes.
+The three findings were fixed anyway:
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 32 | nit | When both services broke, the requests left in the batch were in neither `processed` nor `skipped` | They are added to `skipped` before the run stops | `test_requests_left_when_both_services_break_count_as_skipped` (failed before the fix) |
+| 33 | pre-existing | A failed refresh after opening the page left the old profile with no error and no retry | Inline "Couldn't refresh your profile" alert with Try again; the profile stays usable | "keeps the saved profile and offers a retry when a refresh fails" (failed before the fix) |
+| 34 | pre-existing | "Try again" after a failed first load supposedly kept the error up with no feedback | Error box hidden while fetching. The test passed before the change too: TanStack Query v5 already resets a failed first load to `pending` on retry. Kept as a regression test | "shows loading, not the same error, while Try again runs" |
+
+**Verification**: `test_account_deletion.py` 21 passed; ruff and mypy clean; Vitest 19 files,
+291 passed; typecheck and lint clean.
+
+## Outcome
+
+Four rounds, 34 findings: 8 important, all fixed; 2 left unchanged with reasons (#6, #31).

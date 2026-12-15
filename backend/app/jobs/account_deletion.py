@@ -265,7 +265,7 @@ async def advance_account_deletions(
         async with engine.begin() as conn:
             requests = (await conn.execute(query, {"limit": batch_size, **params})).all()
         broken: set[str] = set()
-        for request in requests:
+        for index, request in enumerate(requests):
             # As in the cleanup drain: fails (and stops the run) if the lock's connection ended.
             await lock_conn.execute(_KEEPALIVE)
             outcome = await _process(engine, storage, auth, request, final_sweep_delay, broken)
@@ -281,6 +281,7 @@ async def advance_account_deletions(
                     broken.add(_service_of(outcome))
                     log.warning("account_deletion_service_broken", code=outcome)
                     if broken >= {"storage", "auth"}:
+                        result.skipped += len(requests) - index - 1  # left waiting (round 4)
                         break
     log.info(
         "account_deletion_run",

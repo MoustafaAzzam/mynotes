@@ -107,6 +107,34 @@ describe("viewing", () => {
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByLabelText("Display name")).toHaveValue("User A");
   });
+
+  it("shows loading, not the same error, while Try again runs (round 4)", async () => {
+    api.get.mockRejectedValueOnce(new ApiError({ kind: "network", status: 0 }));
+    render(<ProfileScreen />, { wrapper });
+    const alert = await screen.findByRole("alert");
+    api.get.mockReturnValue(new Promise<Profile>(() => undefined));
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Loading profile")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the saved profile and offers a retry when a refresh fails (round 4)", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(profileKeys.all, profile(), { updatedAt: Date.now() - 55_000 });
+    api.get.mockRejectedValueOnce(new ApiError({ kind: "network", status: 0 }));
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileScreen />
+      </QueryClientProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't refresh your profile");
+    expect(screen.getByLabelText("Display name")).toHaveValue("User A");
+    api.get.mockResolvedValue(profile({ display_name: "Fresh" }));
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Display name")).toHaveValue("Fresh");
+  });
 });
 
 describe("display name", () => {

@@ -38,7 +38,8 @@ export function ProfileScreen() {
   return (
     <main className="mx-auto grid w-full max-w-2xl gap-8 p-4 md:p-8">
       <h1 className="text-2xl font-semibold tracking-tight">Profile</h1>
-      {!query.data && query.isError ? (
+      {/* While "Try again" runs, the loading state shows, not the same error (round 4). */}
+      {!query.data && query.isError && !query.isFetching ? (
         <div role="alert" className="grid justify-items-start gap-2">
           <p className="font-medium">Can&apos;t load your profile</p>
           <p className="text-sm text-muted-foreground">Check your connection, then try again.</p>
@@ -51,6 +52,16 @@ export function ProfileScreen() {
         </div>
       ) : (
         <>
+          {/* A refresh failed (e.g. on opening the page): the saved profile stays usable, with a
+              way to retry (round 4). */}
+          {query.isError && !query.isFetching && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+              <p>Couldn&apos;t refresh your profile. Check your connection, then try again.</p>
+              <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+                Try again
+              </Button>
+            </div>
+          )}
           <section aria-labelledby="avatar-heading" className="grid gap-3">
             <h2 id="avatar-heading" className="text-lg font-medium">
               Avatar

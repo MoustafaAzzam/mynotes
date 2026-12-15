@@ -622,3 +622,27 @@ async def test_a_storage_setup_failure_still_lets_auth_steps_run(
     assert auth.calls == [purged]
     assert (await _request(owner, purged)).status == "auth_deleted"
     assert (await _request(owner, first)).attempt_count == 1
+
+
+async def test_requests_left_when_both_services_break_count_as_skipped(
+    owner: AsyncEngine, new_user: NewUser
+) -> None:
+    """US6 review round 4: the run's numbers show every request left waiting."""
+    users = [await new_user() for _ in range(3)]
+    for user in users:
+        await _insert_request(owner, user)
+    storage, auth = FakeStorage(), FakeAuthAdmin(owner)
+    storage.list_error = StorageError("STORAGE_AUTH")
+    auth.error = AuthAdminError("AUTH_FORBIDDEN")
+    # The first user's request is already purged, so it needs only the auth service.
+    async with owner.begin() as conn:
+        await conn.execute(
+            text(
+                "update app.account_deletion_requests set status = 'storage_purged',"
+                " next_attempt_at = now() - interval '1 minute' where user_id = :u"
+            ),
+            {"u": users[0]},
+        )
+    result = await _advance(owner, storage, auth, users)
+    assert result.processed == 2 and result.failed == 2
+    assert result.skipped == 1

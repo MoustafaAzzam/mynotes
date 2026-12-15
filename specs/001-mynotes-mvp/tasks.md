@@ -308,7 +308,7 @@ the account through a retryable, audited workflow.
 - [x] T129 [P] [US6] Implement `backend/app/jobs/auth_admin.py` (delete user via Auth admin API with the secret key; timeouts; 404 = already deleted)
 - [x] T130 [US6] Implement `backend/app/jobs/account_deletion.py` (advisory lock; per-step idempotent advance; list+delete all objects under `{user_id}/` in both buckets; admin delete; backoff; `last_error_code` codes only; audit events; alert log at ≥ 10 attempts) and call it from `backend/app/jobs/run.py`
 - [x] T131 [US6] Implement `frontend/app/app/profile/page.tsx` with `frontend/components/profile/profile-form.tsx`, `frontend/components/profile/avatar-uploader.tsx` and `frontend/components/profile/delete-account-dialog.tsx` (typed DELETE; on 202 sign out → `/login`; backup-retention note from spec Assumptions)
-- [ ] T132 [US6] US6 review: fresh-context `/code-review` (Art. IV.6, IV.12; FR-PROFILE-01..06; research R11); report `docs/reports/review-us6.md`; resolve blocking/major
+- [x] T132 [US6] US6 review: fresh-context `/code-review` (Art. IV.6, IV.12; FR-PROFILE-01..06; research R11); report `docs/reports/review-us6.md`; resolve blocking/major
 
 **Checkpoint**: account lifecycle complete.
 
