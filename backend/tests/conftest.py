@@ -126,9 +126,17 @@ def make_token(keypair: KeyPair) -> TokenFactory:
     return _make
 
 
+async def _nobody_pending(_user_id: uuid.UUID) -> bool:
+    return False
+
+
 def install_jwks(app: FastAPI, jwks: JWKSClient) -> None:
+    """Unit-test app setup: the mock JWKS, and a pending-deletion lookup that needs no database
+    (the real one would fail, answering 503 before any route runs; US6 review). A test that
+    needs a pending user sets its own lookup."""
     app.state.jwks = jwks
     app.state.token_verifier = TokenVerifier(jwks, issuer=ISSUER)
+    app.state.pending_deletions.set_lookup(_nobody_pending)
 
 
 @pytest.fixture

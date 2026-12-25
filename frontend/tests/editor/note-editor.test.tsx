@@ -14,7 +14,13 @@ import { NoteEditor } from "@/components/editor/note-editor";
 import { ApiError } from "@/lib/api/client";
 import type { Note } from "@/lib/api/notes";
 
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), create: vi.fn(), save: vi.fn() }));
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  create: vi.fn(),
+  save: vi.fn(),
+  remove: vi.fn(),
+}));
 vi.mock("@/lib/api/notes", () => ({
   notesApi: api,
   noteKeys: {
@@ -23,6 +29,28 @@ vi.mock("@/lib/api/notes", () => ({
     detail: (id: string) => ["notes", "detail", id],
   },
 }));
+const TAG_WORK = {
+  id: "7a000000-0000-4000-8000-000000000001",
+  name: "work",
+  note_count: 0,
+  created_at: "2026-12-01T10:00:00Z",
+};
+const TAG_HOME = {
+  id: "7a000000-0000-4000-8000-000000000002",
+  name: "home",
+  note_count: 0,
+  created_at: "2026-12-01T10:00:00Z",
+};
+const tagsApiMock = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  rename: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("@/lib/api/tags", () => ({ tagsApi: tagsApiMock, tagKeys: { all: ["tags"] } }));
+// The attachments module (US5) reaches the real client only when a call is made; these tests
+// make none, so the client factory just must not load the app config.
+vi.mock("@/lib/api", () => ({ getApiClient: vi.fn() }));
 const router = {
   push: vi.fn(),
   replace: vi.fn(),
@@ -97,6 +125,7 @@ const networkError = () => new ApiError({ kind: "network", status: 0, requestId:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  tagsApiMock.list.mockResolvedValue([TAG_HOME, TAG_WORK]);
   window.history.replaceState(null, "", "/app/notes/new");
 });
 
@@ -445,5 +474,163 @@ describe("deleted elsewhere", () => {
     expect(
       await screen.findByRole("alertdialog", { name: "This note no longer exists." }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("tags (US3)", () => {
+  it("choosing and removing tags edits the draft and is saved only with Save", async () => {
+    api.save.mockImplementation((_id: string, _v: number, body: { tag_ids: string[] }) =>
+      Promise.resolve(
+        makeNote({
+          version: 4,
+          tags: body.tag_ids.map((id) => (id === TAG_WORK.id ? TAG_WORK : TAG_HOME)),
+        }),
+      ),
+    );
+    renderEditor(makeNote());
+    await contentBox();
+    // "saved" when an earlier test saved this note id moments ago (recent-saves hand-off).
+    await waitFor(() => expect(status().getAttribute("data-status")).toMatch(/^(clean|saved)$/));
+
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: "work" }));
+    expect(status()).toHaveTextContent("Unsaved changes");
+    expect(api.save).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByRole("list", { name: "Note tags" })).getByText("work"),
+    ).toBeInTheDocument();
+
+    // Removing it again returns to the baseline: clean.
+    await userEvent.keyboard("{Escape}"); // close the picker
+    await userEvent.click(screen.getByRole("button", { name: "Remove tag work" }));
+    // "saved" when an earlier test saved this note id moments ago (recent-saves hand-off).
+    await waitFor(() => expect(status().getAttribute("data-status")).toMatch(/^(clean|saved)$/));
+
+    // Clicking the chip outside closed the picker; open it again.
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: "home" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save.mock.calls[0]?.[2]).toMatchObject({ tag_ids: [TAG_HOME.id] });
+    await waitFor(() => expect(status()).toHaveTextContent("Saved"));
+  });
+
+  it("creating a tag from the picker is immediate and adds it to the draft", async () => {
+    const created = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000003", name: "Ideas" };
+    tagsApiMock.create.mockResolvedValue(created);
+    renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "Ideas");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(tagsApiMock.create).toHaveBeenCalledWith("Ideas"));
+    expect(toast.success).toHaveBeenCalledWith("Tag “Ideas” created");
+    expect(status()).toHaveTextContent("Unsaved changes");
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it("a tag created in the picker isn't shown as deleted before the list reloads", async () => {
+    const created = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000004", name: "Fresh" };
+    tagsApiMock.create.mockImplementation(() => {
+      tagsApiMock.list.mockReturnValue(new Promise(() => undefined)); // the reload never lands
+      return Promise.resolve(created);
+    });
+    renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "Fresh");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("button", { name: "Remove tag Fresh" })).toBeInTheDocument();
+  });
+
+  it("a tag deleted elsewhere is marked, and its 404 is not 'note deleted' (US3 review)", async () => {
+    const gone = { id: "7a000000-0000-4000-8000-0000000000ff", name: "old" };
+    api.save.mockRejectedValue(
+      new ApiError({
+        kind: "notFound",
+        status: 404,
+        code: "NOT_FOUND",
+        details: { field: "tag_ids" },
+      }),
+    );
+    renderEditor(makeNote({ tags: [gone] }));
+    expect(
+      await screen.findByRole("button", { name: "Remove tag old (deleted)" }),
+    ).toBeInTheDocument();
+    await userEvent.type(title(), "!");
+    await userEvent.click(saveButton());
+    expect(await screen.findByText(/A tag on this note was deleted/)).toBeInTheDocument();
+    // The tag list is reloaded so the picker can mark which tag is gone.
+    await waitFor(() => expect(tagsApiMock.list.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(
+      screen.queryByRole("alertdialog", { name: "This note no longer exists." }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("the picker matches names like the server and won't create past 50 tags", async () => {
+    const multi = { ...TAG_WORK, id: "7a000000-0000-4000-8000-000000000009", name: "Work Items" };
+    tagsApiMock.list.mockResolvedValue([TAG_HOME, TAG_WORK, multi]);
+    const { unmount } = renderEditor(makeNote());
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    const box = await screen.findByLabelText("Find or create a tag");
+    // "work   items" is the same name to the server: no Create, so no 409.
+    await userEvent.type(box, "work   items");
+    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+    await userEvent.clear(box);
+    await userEvent.type(box, "new one");
+    expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
+    unmount();
+
+    // A note with 50 tags can't take another: Create would make a tag it can't attach.
+    const fifty = Array.from({ length: 50 }, (_, i) => ({
+      id: `7a000000-0000-4000-8000-${String(100 + i).padStart(12, "0")}`,
+      name: `t${i}`,
+    }));
+    tagsApiMock.list.mockResolvedValue(fifty.map((t) => ({ ...TAG_WORK, ...t })));
+    renderEditor(makeNote({ tags: fifty }));
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+    await userEvent.type(await screen.findByLabelText("Find or create a tag"), "another");
+    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+    expect(screen.getByText("A note can have at most 50 tags.")).toBeInTheDocument();
+  });
+});
+
+describe("delete (US4)", () => {
+  async function openDelete() {
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete note" }));
+    return screen.findByRole("alertdialog", { name: "Delete permanently?" });
+  }
+
+  it("a new note has no delete action until it is saved", async () => {
+    renderEditor(null);
+    await contentBox();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+  });
+
+  it("with unsaved edits, deleting leaves for the list without asking to discard", async () => {
+    api.remove.mockResolvedValue(undefined);
+    renderEditor();
+    await userEvent.type(title(), "!");
+    const dialog = await openDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/app"));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog", { name: /discard/i })).not.toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("Note deleted.");
+  });
+
+  it("Ctrl+S does not save while the delete dialog is open", async () => {
+    renderEditor();
+    await userEvent.type(title(), "!");
+    await openDelete();
+    await userEvent.keyboard("{Control>}s{/Control}");
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it("closing the dialog returns focus to the More actions button", async () => {
+    renderEditor();
+    await contentBox();
+    const dialog = await openDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus());
   });
 });

@@ -13,7 +13,8 @@ export default async function LoginPage({
 }) {
   const query = await searchParams;
   const next = typeof query.next === "string" ? query.next : undefined;
-  const initialError = query.error === "google" ? "google" : undefined;
+  const initialError =
+    query.error === "google" || query.error === "account_deleted" ? query.error : undefined;
   return (
     <AuthCard title="Sign in" description="Welcome back. Your notes are waiting.">
       <LoginForm next={next} initialError={initialError} />
