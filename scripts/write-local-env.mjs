@@ -1,4 +1,5 @@
-// Writes backend/.env and frontend/.env.local from `supabase status` for the LOCAL stack
+// Writes backend/.env, backend/.env.jobs and frontend/.env.local from `supabase status` for the
+// LOCAL stack
 // (local development and CI). Secrets are never printed.
 // Existing files are kept unless --force is given (CI passes --force).
 import { execSync } from "node:child_process";
@@ -8,10 +9,11 @@ const force = process.argv.includes("--force");
 
 const targets = {
   backend: new URL("../backend/.env", import.meta.url),
+  jobs: new URL("../backend/.env.jobs", import.meta.url),
   frontend: new URL("../frontend/.env.local", import.meta.url),
 };
 if (!force && Object.values(targets).every((t) => existsSync(t))) {
-  console.log("backend/.env and frontend/.env.local exist; kept (use --force to overwrite).");
+  console.log("The local env files exist; kept (use --force to overwrite).");
   process.exit(0);
 }
 
@@ -37,7 +39,7 @@ try {
   fail("Could not read `supabase status`. Is the local stack running (`supabase start`)?");
 }
 
-for (const field of ["API_URL", "PUBLISHABLE_KEY"]) {
+for (const field of ["API_URL", "PUBLISHABLE_KEY", "SECRET_KEY"]) {
   if (typeof status[field] !== "string" || status[field].length === 0) {
     fail(`\`supabase status\` did not report ${field}. Is the stack running, and is the CLI ≥ 2.x?`);
   }
@@ -71,6 +73,13 @@ write(targets.backend, [
   `SUPABASE_URL=${apiUrl}`,
   `SUPABASE_PUBLISHABLE_KEY=${status.PUBLISHABLE_KEY}`,
   "CORS_ORIGINS=http://localhost:3000",
+]);
+// Privileged values for the cron job only (research R18): the API refuses to start while they
+// are in backend/.env, so they get their own file, read by `app.jobs` alone.
+write(targets.jobs, [
+  "# LOCAL ONLY (git-ignored): privileged values for the cron job against the local stack.",
+  "SERVICE_DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:54322/postgres",
+  `SUPABASE_SECRET_KEY=${status.SECRET_KEY}`,
 ]);
 write(targets.frontend, [
   "# Local development values. Gitignored.",
